@@ -22,7 +22,9 @@ def main():
     parser.add_argument("source", type=Path, help="supplied trained checkpoint")
     parser.add_argument("destination", type=Path, help="directory for prepared release assets")
     parser.add_argument(
-        "--method", choices=("cellpose", "smp", "stardist", "monai"), default="cellpose"
+        "--method",
+        choices=("cellpose", "cellpose3", "smp", "stardist", "monai"),
+        default="cellpose",
     )
     args = parser.parse_args()
     model = model_for_method(args.method)

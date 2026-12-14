@@ -259,6 +259,17 @@ class AnalysisController(QtCore.QObject):
             and ref in {channel.ref for channel in sample.channels.values()}
             and (history is None or history.empty_mask(ref) is None)
         )
+        channel_name = "—"
+        if candidate is not None and sample is not None:
+            channel_name = next(
+                (
+                    channel.name
+                    for channel in sample.channels.values()
+                    if channel.ref == candidate.result.input_ref
+                ),
+                "Unavailable",
+            )
+        window.analysisMaskChannel.setText(channel_name)
         editor = self._mask_name_edit
         identity = None if candidate is None else candidate.candidate_id
         if editor.property("candidate_id") != identity or not editor.isModified():
@@ -1064,8 +1075,18 @@ class AnalysisController(QtCore.QObject):
                     selector.setCurrentIndex(selector.findData(previous_sample))
                 return
         draft = self.window.project_data.segmentation_edit_sessions.get(sample_id)
+        if sample_id != getattr(self, "_selection_sample_id", None):
+            history = self._history()
+            if (
+                history is not None
+                and history.reviewed is not None
+                and not (draft is not None and draft.changed)
+            ):
+                history.activate(history.reviewed.candidate_id)
+        self._selection_sample_id = sample_id
         resuming_edits = draft is not None and draft.changed and draft is not self._edit_session
         if draft is not None and draft.changed:
+            self.window.analysisWorkflowTabs.setCurrentWidget(self.window.analysisInspectPage)
             with QtCore.QSignalBlocker(self.window.analysisProcessingTabs):
                 self.window.analysisProcessingTabs.setCurrentWidget(self.window.analysisEditingPage)
         self.update_channels()
@@ -1856,6 +1877,7 @@ class AnalysisController(QtCore.QObject):
             self._append_status("Rendering results")
             self.show_result(candidate.result)
             worker_cleanup()
+            window.analysisWorkflowTabs.setCurrentWidget(window.analysisInspectPage)
             if reused:
                 self._append_status("Result matched an existing mask and selected it")
             else:
@@ -1897,19 +1919,20 @@ class AnalysisController(QtCore.QObject):
         default_directory = window.project_manager.default_export_directory()
         if default_directory is None:
             return
-        directory = QtWidgets.QFileDialog.getExistingDirectory(
-            window,
-            "Choose export directory",
-            default_directory,
+        filename = window.askFileName(
+            "Export segmentation mask",
+            filter="TIFF image (*.tif *.tiff)",
+            settingname=EXPORT_DIRECTORY_SETTING,
+            save=True,
+            directory=default_directory,
+            defaultfilename="nuclei_labels.tif",
         )
-        if not directory:
+        if not filename:
             return
-        window.settings.setValue(EXPORT_DIRECTORY_SETTING, directory)
+        output = Path(filename)
         try:
-            output = Path(directory) / strftime("export_%F_%H%M%S")
-            output.mkdir(parents=True, exist_ok=True)
             imwrite(
-                output / "nuclei_labels.tif",
+                output,
                 (
                     self._edit_session.labels
                     if self._edit_session is not None
@@ -1933,7 +1956,7 @@ class AnalysisController(QtCore.QObject):
         message.addButton(QtWidgets.QMessageBox.StandardButton.Ok)
         message.exec()
         if message.clickedButton() is open_directory:
-            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(output)))
+            QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(output.parent)))
 
     def save_current_view(self) -> None:
         """Save the currently displayed segmentation canvas as a PNG image."""
@@ -1960,6 +1983,7 @@ class AnalysisController(QtCore.QObject):
 
     def clear_project(self) -> None:
         """Clear controller-owned derived display state for a new project."""
+        self._selection_sample_id = None
         self.batch.shutdown()
         self.window.analysisBatchStatus.hide()
         if self.naparihelper is not None:

@@ -221,6 +221,7 @@ class ClusteringSettings:
 
     intensity: ClusteringParameters = field(default_factory=ClusteringParameters)
     abundance: dict = field(default_factory=lambda: dict(ABUNDANCE_DEFAULTS))
+    abundance_by_method: dict[str, dict] = field(default_factory=dict)
     cutoffs: dict[str, dict[str, float]] = field(default_factory=dict)
 
     thresholds: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
@@ -228,11 +229,32 @@ class ClusteringSettings:
     method_cutoffs: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
     minimum_sizes: dict[str, int] = field(default_factory=dict)
 
+    def reset_method(self, method_id):
+        """Reset one method while preserving settings inherited by the other methods."""
+        if method_id == DEFAULT_CLUSTERING_METHOD:
+            self.intensity = ClusteringParameters()
+            return
+        # Older projects share manual relative cutoffs. Preserve the other
+        # method's effective overrides before discarding this legacy storage.
+        for other in ("cutoff-proximity", "tomato"):
+            if other == method_id:
+                continue
+            for sample_id in self.cutoffs:
+                values = self.parameters(sample_id, other).method_options["cutoff_scales"]
+                target = self.method_cutoffs.setdefault(other, {}).setdefault(sample_id, {})
+                for key, value in values.items():
+                    target.setdefault(key, value)
+        self.cutoffs.clear()
+        self.abundance_by_method[method_id] = dict(ABUNDANCE_DEFAULTS)
+        self.minimum_sizes.pop(method_id, None)
+        self.thresholds.pop(method_id, None)
+        self.method_cutoffs.pop(method_id, None)
+
     def parameters(self, sample_id, method_id):
         """Capture effective options without tying editable settings to computed results."""
         if method_id == DEFAULT_CLUSTERING_METHOD:
             return deepcopy(self.intensity)
-        options = deepcopy(self.abundance)
+        options = deepcopy(self.abundance_by_method.get(method_id, self.abundance))
         options["auto_cutoff"] = True
         if method_id in self.minimum_sizes:
             options["min_cluster_size"] = self.minimum_sizes[method_id]
@@ -848,11 +870,16 @@ class ProjectData:
             path = Path(asset.path).resolve()
             if project_path is None or not path.is_relative_to(project_path):
                 external.append(str(path.parent))
-        if not external:
-            self.external_data_root = None
-        else:
-            common = Path(os.path.commonpath(external))
-            self.external_data_root = None if common == Path(common.anchor) else str(common)
+        self.external_data_root = None
+        if external:
+            try:
+                common = Path(os.path.commonpath(external))
+            except ValueError:
+                # Windows paths on different drives have no common root.
+                pass
+            else:
+                if common != Path(common.anchor):
+                    self.external_data_root = str(common)
         return self.external_data_root
 
     def replace_asset_path(self, asset_id: str, path: str) -> None:

@@ -154,7 +154,7 @@ def test_sample_reorder_preserves_files_and_updates_choosers(window, tmp_path):
     expected = [original[1], original[0], original[2]]
     assert list(project.samples) == expected
     assert {key: sample.asset_ids for key, sample in project.samples.items()} == ownership
-    for chooser in (window.loadedFileComboBox, window.clusteringRunSample):
+    for chooser in (window.loadedFileComboBox, window.clusteringSampleComboBox):
         assert [chooser.itemData(index) for index in range(chooser.count())] == expected
     restored = ProjectData()
     state = export_project_state(project)

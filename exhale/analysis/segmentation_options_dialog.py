@@ -19,7 +19,13 @@ class SegmentationOptionsDialog(QtWidgets.QDialog, Ui_SegmentationOptionsDialog)
         self._stardist_defaults = stardist_thresholds()
         self.probThreshold.setValue(self._stardist_defaults["prob_thresh"])
         self.nmsThreshold.setValue(self._stardist_defaults["nms_thresh"])
-        self._clip_percentiles = {"stardist": None, "cellpose": 99.9, "monai": 99.9, "smp": None}
+        self._clip_percentiles = {
+            "stardist": None,
+            "cellpose": 99.9,
+            "cellpose3": None,
+            "monai": 99.9,
+            "smp": None,
+        }
         self._default_parameters = {}
         for method_id in self._clip_percentiles:
             self.set_method(method_id)
@@ -44,6 +50,7 @@ class SegmentationOptionsDialog(QtWidgets.QDialog, Ui_SegmentationOptionsDialog)
             {
                 "stardist": self.stardistPage,
                 "cellpose": self.cellposePage,
+                "cellpose3": self.cellpose3Page,
                 "monai": self.monaiPage,
                 "smp": self.smpPage,
             }[method_id]
@@ -67,6 +74,12 @@ class SegmentationOptionsDialog(QtWidgets.QDialog, Ui_SegmentationOptionsDialog)
                 "min_size": self.cellposeMinSize.value(),
                 "flow_threshold": self.flowThreshold.value(),
                 "cellprob_threshold": self.cellprobThreshold.value(),
+            }
+        if self.method_id == "cellpose3":
+            options = {
+                "min_size": self.cellpose3MinSize.value(),
+                "flow_threshold": self.cellpose3FlowThreshold.value(),
+                "cellprob_threshold": self.cellpose3CellprobThreshold.value(),
             }
         if self.method_id == "monai":
             options = {
@@ -99,6 +112,11 @@ class SegmentationOptionsDialog(QtWidgets.QDialog, Ui_SegmentationOptionsDialog)
             self.cellposeMinSize.setValue(options.get("min_size", 20))
             self.flowThreshold.setValue(options.get("flow_threshold", 0.4))
             self.cellprobThreshold.setValue(options.get("cellprob_threshold", 0.0))
+        if self.method_id == "cellpose3":
+            options = parameters.method_options
+            self.cellpose3MinSize.setValue(options.get("min_size", 15))
+            self.cellpose3FlowThreshold.setValue(options.get("flow_threshold", 0.7))
+            self.cellpose3CellprobThreshold.setValue(options.get("cellprob_threshold", 0.0))
         if self.method_id == "monai":
             options = parameters.method_options
             self.monaiSeedThreshold.setValue(options.get("seed_threshold", 0.5))

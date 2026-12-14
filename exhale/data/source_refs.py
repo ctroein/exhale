@@ -1,6 +1,9 @@
 """Stable source/item identities and readers for Exhale element maps."""
 
+import errno
+import logging
 import os
+import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import Any
@@ -230,10 +233,43 @@ class LoadedSource:
 
     def load_array(self, ref: ElementRef) -> np.ndarray:
         item = self.data_object(ref)
-        data = item[()] if self.kind == "hdf5" else item.asarray()
+        try:
+            data = item[()] if self.kind == "hdf5" else item.asarray()
+        except OSError as error:
+            if self.kind == "hdf5" and sys.platform == "win32" and error.errno == errno.EINVAL:
+                try:
+                    details = _hdf5_read_diagnostics(self.filename, item)
+                except Exception as diagnostic_error:
+                    details = f"HDF5 read diagnostics failed: {diagnostic_error}"
+                error.add_note(details)
+                logging.getLogger(__name__).warning("%s", details)
+            raise
         if data.ndim != 2 or data.size == 0 or data.dtype.kind not in "buif":
             raise ValueError(f"Element {ref.item_id!r} must be a nonempty 2-D real-valued map")
         return data
+
+
+def _hdf5_read_diagnostics(filename, dataset):
+    """Compare fresh read-only handles without replacing the project's open source."""
+    details = [
+        f"HDF5 read diagnostics for {filename!r}, dataset {dataset.name!r}",
+        f"h5py {h5py.__version__}, HDF5 {h5py.version.hdf5_version}, "
+        f"original driver {dataset.file.driver}, shape {dataset.shape}, "
+        f"dtype {dataset.dtype}, chunks {dataset.chunks}",
+    ]
+    try:
+        details.append(f"File size: {os.stat(filename).st_size} bytes")
+    except OSError as error:
+        details.append(f"File stat failed: {error}")
+    for label, driver in (("default", None), ("stdio", "stdio")):
+        try:
+            with h5py.File(filename, "r", driver=driver) as handle:
+                handle[dataset.name][()]
+        except (OSError, RuntimeError, ValueError, KeyError) as error:
+            details.append(f"Fresh {label} read failed: {error}")
+        else:
+            details.append(f"Fresh {label} read succeeded")
+    return "\n".join(details)
 
 
 def open_source(filename: str) -> LoadedSource:

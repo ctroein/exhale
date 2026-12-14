@@ -2,6 +2,7 @@ target-version = "py310"
 line-length = 100
 extend-exclude = [
     "exhale/*_ui.py",
+    "exhale/analysis/_cellpose3",
 ]
 
 [lint]

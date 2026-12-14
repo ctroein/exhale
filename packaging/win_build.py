@@ -59,7 +59,8 @@ def space_definitions(models, payload_bytes):
         )
     values["ModelsStarDist"] = models["STARDIST_MODEL"]["size"]
     values["ModelsPyTorch"] = sum(
-        models[name]["size"] for name in ("CELLPOSE_MODEL", "MONAI_MODEL", "SMP_MODEL")
+        models[name]["size"]
+        for name in ("CELLPOSE_MODEL", "CELLPOSE3_MODEL", "MONAI_MODEL", "SMP_MODEL")
     )
     return "".join(f"#define {name} {value}\n" for name, value in values.items())
 

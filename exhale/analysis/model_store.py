@@ -35,6 +35,15 @@ CELLPOSE_MODEL = TrainedModel(
     sha256="74e3cf36841e4fbbea45ec56ef11ecb81574e52cfb2c1919a8d588f72f15c71b",
 )
 
+CELLPOSE3_MODEL = TrainedModel(
+    model_id="cellpose3-xrf",
+    version="1",
+    filename="cellpose3-xrf-v1.pt",
+    url="https://github.com/ctroein/exhale/releases/download/models-v1/cellpose3-xrf-v1.pt",
+    size=26558922,
+    sha256="75bce38b5299a053231f174e044704345e96762ea239f35315401604de5b2e0a",
+)
+
 SMP_MODEL = TrainedModel(
     model_id="smp-unet-resnet18-xrf",
     version="1",
@@ -76,6 +85,7 @@ def model_for_method(method_id: str) -> TrainedModel | None:
     """Return the versioned weights required by a segmentation method."""
     return {
         "cellpose": CELLPOSE_MODEL,
+        "cellpose3": CELLPOSE3_MODEL,
         "smp": SMP_MODEL,
         "stardist": STARDIST_MODEL,
         "monai": MONAI_MODEL,

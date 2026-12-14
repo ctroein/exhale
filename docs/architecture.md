@@ -389,10 +389,10 @@ inference finishes editing first. Older working pixels are not archived; existin
 downstream references retain their own exact IDs and become outdated. Resolution
 of an unavailable old revision fails rather than substituting current pixels.
 
-The Element clusters tab precedes Segmentation and has independent method/options
-and Cluster sample/Batch/Stop controls. Run and Display sample selectors are
-synchronized. Method options are embedded in a small stack; abundance cutoff
-grids open through Edit cutoffs. It processes all effective enabled sample elements;
+The Element clusters tab precedes Segmentation and has one method selector for
+viewing, settings and Cluster sample/Batch/Stop controls. One sample selector
+and an element selector define the viewed map. Method options are embedded in a
+small stack; Cutoffs beside Relative cutoff opens the project-wide grid. It processes all effective enabled sample elements;
 there is no second element-inclusion checklist. `ClusteringBatchWorker` captures
 jobs and parameters, runs samples sequentially using raw intensities, saves each
 sample before publication, and continues after independent input failures. Stop
@@ -403,9 +403,9 @@ guard rejects callbacks from cleared projects.
 `clusteringmethods` registers execution and options adapters for intensity
 partitioning, Cutoff + proximity and ToMATo. Results are indexed by sample and
 method; a rerun replaces only that pair. Sidecars live under
-`element-clusters/<method>/`. The Result method selects the viewer output, Cluster distances and
-segmentation clustering overlays. Run method independently selects which
-algorithm the run controls and options act on. Downstream
+`element-clusters/<method>/`. The method chooser controls the viewer and execution. Use for analysis
+explicitly assigns the current method to Cluster distances and segmentation
+clustering overlays; a checkmark identifies that method in the chooser. Downstream
 layers use element-only names and method-independent identities, preserving
 presentation when switching the downstream method. A missing result for that
 method supplies no layers or distances for the sample.
@@ -415,10 +415,12 @@ intensity-class bounds, per-method minimum sizes and manual cutoff multiples
 indexed by method, sample ID and element key. The cutoff grid stages edits
 until Apply. Inline cutoff edits debounce a single-map run and retain one
 pending request. Viewing an existing result with stale settings schedules an
-update. A fixed-size indicator beside the element chooser shows pending work.
+update. A busy cursor on the element chooser indicates pending work.
 Equivalent effective thresholds reuse clusters even when switching between
 automatic and manual cutoffs. Project runs for cutoff methods skip maps with matching
-execution settings.
+execution settings. Deleting a method clears its results and restores its
+settings to defaults across all samples after confirmation; other methods retain
+their settings, including values inherited from older shared configuration.
 Each result retains an execution snapshot. Editing configuration marks a displayed
 result as needing recalculation by comparing that snapshot; existing output stays
 available until rerun. Batch captures a separate settings snapshot for every job,

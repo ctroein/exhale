@@ -92,8 +92,8 @@ the first correction of a prediction retains the original as a separate mask.
 data classes describe assets and analysis metadata.
 
 `ClusteringSettings` retains per-method controls and sample/element cutoff
-overrides independently of computed results. The run method and the result
-method used by the viewer and downstream analysis are persisted separately.
+overrides independently of computed results. The method viewed and run is persisted separately from the method explicitly
+selected for downstream analysis.
 
 ### `exhale/data/channeldata.py`
 

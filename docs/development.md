@@ -454,6 +454,20 @@ explicitly authorized operation; the configured public URL returns HTTP 404 unti
 that release asset is published. Changing trained weights requires a new model
 version, checksum and versioned asset URL rather than silently replacing a file.
 
+Cellpose 3 runs Tom's XRF checkpoint on the CPU with the Cellpose 3.1.1.2
+inference modules in `exhale/analysis/_cellpose3`. These upstream modules
+have their own package namespace and share the PyTorch runtime from the
+Cellpose extra. Keep the upstream license in `exhale/resources/licenses`.
+Cellpose 4 (DINO) retains the saved method ID `cellpose`.
+
+Prepare Tom's checkpoint for the same model release:
+
+```bash
+python tools/prepare_model_release.py --method cellpose3 /path/to/xrf_nuclei /path/to/release-assets
+```
+
+Upload the prepared `cellpose3-xrf-v1.pt` to `models-v1` to enable downloads.
+
 SMP U-Net ResNet18 uses the same model-store release and verification flow:
 
 ```bash

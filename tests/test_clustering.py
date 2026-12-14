@@ -106,8 +106,6 @@ def test_abundance_options_run_and_project_restore(window, method_id):
     owner.run()
     wait_until(lambda: owner.worker is None)
     original = window.project_data.clustering_result(job.sample_id, method_id)
-    result_selector = window.clusteringAnalysisMethod
-    result_selector.setCurrentIndex(result_selector.findData(method_id))
     window.clusteringAuto.setChecked(False)
     window.clusteringCutoff.setValue(2.5)
     wait_until(lambda: owner.worker is None and owner._pending is None)
@@ -180,7 +178,7 @@ def test_auto_cutoff_batch_estimates_each_samples_maps_and_saves_them(tmp_path, 
         model.clear()
 
 
-def test_batch_keeps_sample_cutoffs_and_removal_retains_configuration(window):
+def test_batch_keeps_sample_cutoffs_and_removal_resets_configuration(window):
     owner = window.clustering_controller
     selector = window.clusteringMethodCombo
     selector.setCurrentIndex(selector.findData("cutoff-proximity"))
@@ -195,15 +193,18 @@ def test_batch_keeps_sample_cutoffs_and_removal_retains_configuration(window):
     for job, value in zip(queue[:2], (2.0, 5.0), strict=True):
         result = window.project_data.clustering_result(job.sample_id, "cutoff-proximity")
         assert result.parameters.method_options["thresholds"] == {"Fe": value}
-    result_selector = window.clusteringAnalysisMethod
-    result_selector.setCurrentIndex(result_selector.findData("cutoff-proximity"))
     with patch.object(owner, "start") as start:
         owner.run_batch()
     start.assert_not_called()
+    with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.No):
+        owner.remove_result()
+    assert len(window.project_data.clustering_results) == len(queue)
+    assert "cutoff-proximity" in settings.thresholds
     with patch.object(QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.Yes):
         owner.remove_result()
     assert not window.project_data.clustering_results
-    assert settings.thresholds["cutoff-proximity"][queue[0].sample_id] == {"Fe": 2}
+    assert "cutoff-proximity" not in settings.thresholds
+    assert not window.clusteringRemove.isEnabled()
     path = window.project_dir / "project.xhp"
     save_project(window.project_data, path)
     restored = ProjectData()
@@ -247,16 +248,11 @@ def test_cutoff_grid_applies_only_on_accept(window, apply):
         assert not settings.minimum_sizes
 
 
-def test_run_sample_selection_tracks_display_and_options_are_embedded(window):
-    queue = jobs(window.project_data)
-    window.clusteringRunSample.setCurrentIndex(
-        window.clusteringRunSample.findData(queue[1].sample_id)
-    )
-    assert window.clusteringSampleComboBox.currentData() == queue[1].sample_id
-    window.clusteringSampleComboBox.setCurrentIndex(
-        window.clusteringSampleComboBox.findData(queue[0].sample_id)
-    )
-    assert window.clusteringRunSample.currentData() == queue[0].sample_id
+def test_single_method_and_sample_selectors_with_embedded_options(window):
+    assert not hasattr(window, "clusteringRunSample")
+    assert not hasattr(window, "clusteringAnalysisMethod")
+    assert window.clusteringCutoff.decimals() == 2
+    assert window.clusteringCutoffLabel.text() == "Relative cutoff"
     for method in CLUSTERING_METHODS:
         window.clusteringMethodCombo.setCurrentIndex(
             window.clusteringMethodCombo.findData(method.method_id)
@@ -288,11 +284,17 @@ def test_downstream_method_is_separate_and_layer_names_are_elements(window):
     consumer = SimpleNamespace(window=window, current_sample=lambda: project.samples[job.sample_id])
     identities = None
     for method_id in ("cutoff-proximity", "tomato"):
-        window.clusteringAnalysisMethod.setCurrentIndex(
-            window.clusteringAnalysisMethod.findData(method_id)
-        )
-        assert window.clusteringMethodCombo.currentData() == "cutoff-proximity"
+        previously_selected = project.analysis_clustering_method
+        with patch.object(window.clustering_controller, "_queue_cutoff"):
+            window.clusteringMethodCombo.setCurrentIndex(
+                window.clusteringMethodCombo.findData(method_id)
+            )
+        assert project.analysis_clustering_method == previously_selected
+        window.clusteringUseForAnalysis.click()
         assert project.analysis_clustering_method == method_id
+        assert not window.clusteringUseForAnalysis.isEnabled()
+        index = window.clusteringMethodCombo.findData(method_id)
+        assert not window.clusteringMethodCombo.itemIcon(index).isNull()
         available = AnalysisController._available_clustering_layers(consumer)
         assert {name for _identity, name, _data in available.values()} == {"Fe", "P", "Zn"}
         if identities is not None:
@@ -563,3 +565,31 @@ def test_viewer_colors_and_opacity_follow_element_switches(window):
     assert helper.layer_blending(owner.color_editor.layer) == helper.BLENDING_NORMAL
     saved = window.project_data.clustering_result(job.sample_id).layer_settings
     assert set(saved.layers) == {"element_map", "element_clusters"}
+
+
+@pytest.mark.parametrize("method", ["cutoff-proximity", "tomato"])
+def test_reset_method_preserves_other_methods_and_roundtrips(project, method):
+    from exhale.data.projectdata import ClusteringSettings
+
+    settings = project.clustering_settings
+    sample_id = next(iter(project.samples))
+    other = "tomato" if method == "cutoff-proximity" else "cutoff-proximity"
+    settings.abundance.update(min_cluster_size=42, radius=2.5, prominence=19)
+    settings.cutoffs[sample_id] = {"Fe": 4, "P": 7}
+    settings.method_cutoffs[method] = {sample_id: {"Fe": 8}}
+    settings.thresholds[method] = {sample_id: {"Zn": 15}}
+    settings.minimum_sizes[method] = 57
+    expected_other = settings.parameters(sample_id, other)
+    settings.reset_method(method)
+    expected_default = ClusteringSettings().parameters(sample_id, method)
+    assert settings.parameters(sample_id, method) == expected_default
+    assert settings.parameters(sample_id, other) == expected_other
+    restored = ProjectData()
+    try:
+        assert not projectio.load_project_state(
+            restored, projectio.export_project_state(project), open_files=False
+        )
+        assert restored.clustering_settings.parameters(sample_id, method) == expected_default
+        assert restored.clustering_settings.parameters(sample_id, other) == expected_other
+    finally:
+        restored.clear()

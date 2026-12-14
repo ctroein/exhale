@@ -347,6 +347,7 @@ def test_incremental_mask_updates_keep_uncommitted_name_when_history_prunes(proj
     control = SimpleNamespace(
         window=SimpleNamespace(
             analysisMaskCombo=combo,
+            analysisMaskChannel=QtWidgets.QLabel(),
             analysisKeepMask=QtWidgets.QToolButton(),
             analysisRemoveMask=QtWidgets.QToolButton(),
             analysisRestoreMask=QtWidgets.QToolButton(),

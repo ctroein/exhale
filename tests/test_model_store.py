@@ -173,7 +173,7 @@ def test_transfer_progress_is_throttled(server, tmp_path, monkeypatch):
     assert messages == [("Downloading", 0, model.size), ("Downloading", model.size, model.size)]
 
 
-@pytest.mark.parametrize("method_id", ("cellpose", "smp", "stardist", "monai"))
+@pytest.mark.parametrize("method_id", ("cellpose", "cellpose3", "smp", "stardist", "monai"))
 def test_worker_acquires_the_model_before_calling_inference(
     server, tmp_path, monkeypatch, method_id
 ):

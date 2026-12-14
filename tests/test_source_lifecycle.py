@@ -1096,7 +1096,7 @@ class SourceLifecycleTests(unittest.TestCase):
                         return_value=self.temp.name,
                     ),
                     patch.object(
-                        QtWidgets.QFileDialog, "getExistingDirectory", return_value=self.temp.name
+                        self.win, "askFileName", return_value=str(Path(self.temp.name) / "mask.tif")
                     ),
                     patch("exhale.analysis.controller.imwrite") as write,
                     patch("exhale.analysis.controller.QtWidgets.QMessageBox"),
@@ -1132,11 +1132,10 @@ class SourceLifecycleTests(unittest.TestCase):
         self.assertEqual(ask.call_args.kwargs["directory"], expected)
         self.assertEqual(ask.call_args.kwargs["settingname"], EXPORT_DIRECTORY_SETTING)
 
-        with patch.object(
-            QtWidgets.QFileDialog, "getExistingDirectory", return_value=""
-        ) as choose_directory:
+        with patch.object(self.win, "askFileName", return_value=None) as ask:
             self.win.analysis_controller.export_results()
-        self.assertEqual(choose_directory.call_args.args[2], expected)
+        self.assertEqual(ask.call_args.kwargs["directory"], expected)
+        self.assertTrue(ask.call_args.kwargs["save"])
         self.assertTrue(Path(expected).is_dir())
 
     def test_analysis_requires_a_saved_project(self):
@@ -1166,6 +1165,41 @@ class SourceLifecycleTests(unittest.TestCase):
             self.assertTrue(self.win.project_manager.open_project())
 
         load.assert_called_once_with(marker)
+
+    def test_selecting_sample_prefers_reviewed_mask(self):
+        self.win.source_manager.open_files([self.h5, self.tiff])
+        project = self.win.project_data
+        for sample in project.samples.values():
+            for key in sample.channels:
+                project.add_project_channel_from_sample(sample.sample_id, key)
+        self.win.element_controller.effective_channels_changed()
+        first_id = project.assets[self.h5].sample_id
+        second_id = project.assets[self.tiff].sample_id
+        sample = project.samples[first_id]
+        ref = sample.channels["Fe"].ref
+        for labels in (np.ones_like(self.data), self.data):
+            project.set_segmentation_result(
+                SegmentationResult(
+                    first_id,
+                    "stardist",
+                    ref,
+                    SegmentationParameters(),
+                    SegmentationOutput(labels, "model", "1"),
+                )
+            )
+        history = project.segmentation_histories[first_id]
+        reviewed, other = list(history.candidates.values())
+        history.set_reviewed(reviewed.candidate_id)
+        history.activate(other.candidate_id)
+        selector = self.win.analysisSampleComboBox
+        selector.setCurrentIndex(selector.findData(second_id))
+        self.win.analysis_controller.sample_changed()
+        selector.setCurrentIndex(selector.findData(first_id))
+        self.win.analysis_controller.sample_changed()
+        self.assertEqual(history.active_id, reviewed.candidate_id)
+        history.activate(other.candidate_id)
+        self.win.analysis_controller.sample_changed()
+        self.assertEqual(history.active_id, other.candidate_id)
 
     def test_selecting_sample_restores_its_segmentation_result(self):
         other = str(Path(self.temp.name) / "other.h5")

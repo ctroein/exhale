@@ -4,7 +4,7 @@ from copy import copy, deepcopy
 from dataclasses import replace
 from time import strftime
 
-from qtpy import QtCore, QtWidgets
+from qtpy import QtCore, QtGui, QtWidgets
 
 from .. import icons
 from ..data.clustering import DEFAULT_CLUSTERING_METHOD, clustering_job
@@ -42,15 +42,13 @@ class ClusteringController(QtCore.QObject):
         self._configuring_options = False
         for method in CLUSTERING_METHODS:
             window.clusteringMethodCombo.addItem(method.name, method.method_id)
-            window.clusteringAnalysisMethod.addItem(method.name, method.method_id)
         page = window.clusteringIntensityOptions
         page.clusterMinK, page.clusterMaxK = window.clusterMinK, window.clusterMaxK
         self._dialogs[DEFAULT_CLUSTERING_METHOD] = page
         window.clusterMinK.valueChanged.connect(self._options_changed)
         window.clusterMaxK.valueChanged.connect(self._options_changed)
         window.clusteringMinimum.valueChanged.connect(self._minimum_changed)
-        window.clusteringRunSample.currentIndexChanged.connect(self._run_sample_changed)
-        self.dialog = self._dialogs.get(self.run_method_id())
+        self.dialog = self._dialogs.get(self.current_method_id())
         self.color_editor = LayerColorEditor(parent=window.clusteringColorHost)
         window.clusteringColorLayout.addWidget(self.color_editor.color_button)
         self.color_editor.changed.connect(self._presentation_changed)
@@ -60,7 +58,7 @@ class ClusteringController(QtCore.QObject):
         window.clusteringNapariWidget.installEventFilter(self)
         window.clusteringSampleComboBox.currentIndexChanged.connect(self.sample_changed)
         window.clusteringMethodCombo.currentIndexChanged.connect(self.method_changed)
-        window.clusteringAnalysisMethod.currentIndexChanged.connect(self._analysis_method_changed)
+        window.clusteringUseForAnalysis.clicked.connect(self._select_for_analysis)
         window.clusteringElementCombo.currentIndexChanged.connect(self._selection_changed)
         window.clusteringAuto.toggled.connect(self._queue_cutoff)
         window.clusteringCutoff.valueChanged.connect(self._queue_cutoff)
@@ -80,18 +78,32 @@ class ClusteringController(QtCore.QObject):
         window.tabWidget.currentChanged.connect(self._tab_changed)
         self.set_busy(False)
 
-    def _analysis_method_changed(self):
+    def _select_for_analysis(self):
         project = self.window.project_data
-        project.analysis_clustering_method = self.window.clusteringAnalysisMethod.currentData()
+        project.analysis_clustering_method = self.current_method_id()
+        self.refresh_analysis_marker()
         self.window.project_state_manager.project_changed()
         self.window.clusteringResultsChanged.emit()
-        self._selection_changed()
+
+    def refresh_analysis_marker(self):
+        selector = self.window.clusteringMethodCombo
+        selected = self.window.project_data.analysis_clustering_method
+        for index in range(selector.count()):
+            selector.setItemIcon(
+                index,
+                icons.icon(icons.IconName.CHECKBOX_MARKED)
+                if selector.itemData(index) == selected
+                else QtGui.QIcon(),
+            )
+        self.window.clusteringUseForAnalysis.setEnabled(
+            self.worker is None and self.current_method_id() != selected
+        )
 
     def _configure_options(self):
         """Load editable project configuration, independently of the result being viewed."""
         self._configuring_options = True
         try:
-            method_id = self.run_method_id()
+            method_id = self.current_method_id()
             if method_id == DEFAULT_CLUSTERING_METHOD:
                 clustering_method(method_id).restore_options(
                     self._dialogs[method_id], self.window.project_data.clustering_settings.intensity
@@ -109,39 +121,32 @@ class ClusteringController(QtCore.QObject):
             self._configuring_options = False
 
     def _minimum_changed(self):
-        if self._configuring_options or self.run_method_id() == DEFAULT_CLUSTERING_METHOD:
+        if self._configuring_options or self.current_method_id() == DEFAULT_CLUSTERING_METHOD:
             return
-        self.window.project_data.clustering_settings.minimum_sizes[self.run_method_id()] = (
+        self.window.project_data.clustering_settings.minimum_sizes[self.current_method_id()] = (
             self.window.clusteringMinimum.value()
         )
         self._options_changed()
         self._selection_changed()
 
-    def _run_sample_changed(self):
-        self.window.clusteringSampleComboBox.setCurrentIndex(
-            self.window.clusteringSampleComboBox.findData(
-                self.window.clusteringRunSample.currentData()
-            )
-        )
-
     def _options_changed(self):
         if self._configuring_options:
             return
-        if self.run_method_id() == DEFAULT_CLUSTERING_METHOD:
+        if self.current_method_id() == DEFAULT_CLUSTERING_METHOD:
             try:
-                parameters = clustering_method(self.run_method_id()).parameters(self.dialog)
+                parameters = clustering_method(self.current_method_id()).parameters(self.dialog)
             except ValueError:
                 return
             settings = self.window.project_data.clustering_settings
             if settings.intensity != parameters:
                 settings.intensity = parameters
-                self._clear_method_results(self.run_method_id())
+                self._clear_method_results(self.current_method_id())
                 self.window.clusteringResultsChanged.emit()
         self.window.project_state_manager.project_changed()
         self.show_result()
 
     def show_options(self):
-        method = self.run_method_id()
+        method = self.current_method_id()
         project = self.window.project_data
         settings = project.clustering_settings
         draft = copy(project)
@@ -151,8 +156,8 @@ class ClusteringController(QtCore.QObject):
             for sample_id in project.samples
         }
         original = deepcopy(draft.clustering_settings.cutoffs)
-        draft.clustering_settings.abundance["min_cluster_size"] = settings.minimum_sizes.get(
-            method, settings.abundance["min_cluster_size"]
+        draft.clustering_settings.abundance = deepcopy(
+            settings.parameters(None, method).method_options
         )
         dialog = clustering_method(method).create_options(self.window)
         for control in (
@@ -211,25 +216,37 @@ class ClusteringController(QtCore.QObject):
         count = len(self._method_results())
         if not count or self.worker is not None:
             return
-        method = self.window.clusteringAnalysisMethod.currentText()
+        method = self.window.clusteringMethodCombo.currentText()
         if (
             QtWidgets.QMessageBox.question(
                 self.window,
-                "Clear clustering results",
-                f"Clear {method} results from all {count} samples with results?",
+                "Delete clustering results and settings",
+                f"Delete all {method} clustering results and settings across all samples?\n\n"
+                f"{count} samples have results.",
+                QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                QtWidgets.QMessageBox.No,
             )
             != QtWidgets.QMessageBox.Yes
         ):
             return
+        method_id = self.current_method_id()
+        if self._pending is not None and self._pending[0][0] == method_id:
+            self._pending = None
+            self._cutoff_timer.stop()
+        self._live_failed = None
         self._clear_method_results()
+        self.window.project_data.clustering_settings.reset_method(method_id)
+        self._preview_settings = {
+            key: value for key, value in self._preview_settings.items() if key[1] != method_id
+        }
+        self._display_settings = None
+        self._configure_options()
+        self._update_cutoff(reset=True)
         self.window.project_state_manager.project_changed()
         self.window.clusteringResultsChanged.emit()
         self.show_result()
 
     def current_method_id(self):
-        return self.window.clusteringAnalysisMethod.currentData()
-
-    def run_method_id(self):
         return self.window.clusteringMethodCombo.currentData()
 
     def _sample(self):
@@ -285,12 +302,8 @@ class ClusteringController(QtCore.QObject):
         with QtCore.QSignalBlocker(method):
             index = method.findData(self.window.project_data.clustering_method)
             method.setCurrentIndex(max(0, index))
-        self.dialog = self._dialogs.get(self.run_method_id())
-        analysis = self.window.clusteringAnalysisMethod
-        with QtCore.QSignalBlocker(analysis):
-            analysis.setCurrentIndex(
-                max(0, analysis.findData(self.window.project_data.analysis_clustering_method))
-            )
+        self.dialog = self._dialogs.get(self.current_method_id())
+        self.refresh_analysis_marker()
         with QtCore.QSignalBlocker(selector):
             selector.clear()
             for sample in self.window.project_data.samples.values():
@@ -298,29 +311,18 @@ class ClusteringController(QtCore.QObject):
             selector.setCurrentIndex(
                 max(0, selector.findData(selected)) if selector.count() else -1
             )
-        run_sample = self.window.clusteringRunSample
-        with QtCore.QSignalBlocker(run_sample):
-            run_sample.clear()
-            for index in range(selector.count()):
-                run_sample.addItem(selector.itemText(index), selector.itemData(index))
-            run_sample.setCurrentIndex(selector.currentIndex())
         self.sample_changed()
 
     def method_changed(self):
-        self.window.project_data.clustering_method = self.run_method_id()
-        self.dialog = self._dialogs.get(self.run_method_id())
+        self.window.project_data.clustering_method = self.current_method_id()
+        self.dialog = self._dialogs.get(self.current_method_id())
         self._configure_options()
-        self._update_cutoff()
+        self.refresh_analysis_marker()
+        self.sample_changed()
         self.window.project_state_manager.project_changed()
 
     def sample_changed(self):
-        """Synchronize sample selectors and restore the selected map controls."""
-        with QtCore.QSignalBlocker(self.window.clusteringRunSample):
-            self.window.clusteringRunSample.setCurrentIndex(
-                self.window.clusteringRunSample.findData(
-                    self.window.clusteringSampleComboBox.currentData()
-                )
-            )
+        """Restore the selected sample’s element choices and method controls."""
         sample = self._sample()
         combo = self.window.clusteringElementCombo
         previous = combo.currentData()
@@ -573,6 +575,7 @@ class ClusteringController(QtCore.QObject):
 
     def set_busy(self, busy):
         self.window.clusteringOptionsStack.setEnabled(not busy)
+        self.refresh_analysis_marker()
         self._update_cutoff()
         for widget in (
             self.window.clusteringRun,
@@ -598,7 +601,7 @@ class ClusteringController(QtCore.QObject):
 
     def run(self):
         """Cluster all enabled maps of the selected sample."""
-        sample = self.window.project_data.samples.get(self.window.clusteringRunSample.currentData())
+        sample = self._sample()
         if sample is None:
             self.window.show_error("Select a sample first.")
             return
@@ -745,7 +748,7 @@ class ClusteringController(QtCore.QObject):
 
     def run_batch(self):
         """Run missing and stale maps for the selected run method."""
-        method = self.run_method_id()
+        method = self.current_method_id()
         if method != DEFAULT_CLUSTERING_METHOD:
             project = self.window.project_data
             jobs = []
@@ -770,7 +773,7 @@ class ClusteringController(QtCore.QObject):
 
         dialog = ClusteringBatchDialog(
             self.window.project_data,
-            clustering_method(self.run_method_id()),
+            clustering_method(self.current_method_id()),
             self.window.clusteringSampleComboBox.currentData(),
             self.window,
         )
@@ -793,7 +796,7 @@ class ClusteringController(QtCore.QObject):
         ):
             return
         project = self.window.project_data
-        method = method or self.run_method_id()
+        method = method or self.current_method_id()
         if method == DEFAULT_CLUSTERING_METHOD:
             try:
                 clustering_method(method).parameters(self._dialogs[method])

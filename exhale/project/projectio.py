@@ -501,7 +501,11 @@ def export_project_state(
         ],
         "clustering_method": project_data.clustering_method,
         "analysis_clustering_method": project_data.analysis_clustering_method,
-        "clustering_settings": asdict(project_data.clustering_settings),
+        "clustering_settings": {
+            key: value
+            for key, value in asdict(project_data.clustering_settings).items()
+            if key != "abundance_by_method" or value
+        },
         "matrix_plots": {
             key: settings.to_json()
             for key, settings in sorted(project_data.matrix_plot_settings.items())
@@ -1036,6 +1040,7 @@ def load_project_state(
         project_data.clustering_settings = ClusteringSettings(
             intensity=ClusteringParameters(**config.get("intensity", {})),
             abundance=config.get("abundance", ClusteringSettings().abundance),
+            abundance_by_method=config.get("abundance_by_method", {}),
             cutoffs=config.get("cutoffs", {}),
             thresholds=config.get("thresholds", {}),
             method_cutoffs=config.get("method_cutoffs", {}),

@@ -86,8 +86,47 @@ def segment_cellpose(
         cellprob_threshold=cellprob_threshold,
     )
     callback("Cellpose segmentation complete")
+    return _cellpose_labels(masks, image.shape)
+
+
+@lru_cache(maxsize=1)
+def _cellpose3_model(filename: str, modified_ns: int):
+    from ._cellpose3.models import CellposeModel
+
+    return CellposeModel(gpu=False, pretrained_model=filename)
+
+
+def segment_cellpose3(
+    image: np.ndarray,
+    *,
+    model_path: str,
+    min_size: int = 15,
+    flow_threshold: float = 0.7,
+    cellprob_threshold: float = 0.0,
+    callback=lambda _message: None,
+) -> np.ndarray:
+    """Run Tom's cyto3 checkpoint on the CPU with Cellpose 3 normalization."""
+    path = Path(model_path).expanduser()
+    if not model_path or not path.is_file():
+        raise ValueError("The Cellpose 3 trained model is unavailable")
+    if min_size < 1:
+        raise ValueError("Cellpose minimum nucleus area must be positive")
+    callback("Loading Cellpose 3 model")
+    prepare_segmentation_runtime()
+    model = _cellpose3_model(str(path.resolve()), path.stat().st_mtime_ns)
+    callback("Segmenting nuclei with Cellpose 3")
+    masks, _, _ = model.eval(
+        image,
+        min_size=min_size,
+        flow_threshold=flow_threshold,
+        cellprob_threshold=cellprob_threshold,
+    )
+    return _cellpose_labels(masks, image.shape)
+
+
+def _cellpose_labels(masks, shape):
     labels = np.asarray(masks)
-    if labels.shape != image.shape or not np.issubdtype(labels.dtype, np.integer):
+    if labels.shape != shape or not np.issubdtype(labels.dtype, np.integer):
         raise ValueError("Cellpose returned an invalid instance-label image")
     if np.any(labels < 0):
         raise ValueError("Cellpose returned negative instance labels")
@@ -185,6 +224,14 @@ def run_segmentation(
         )
         model_id = "stardist-2d-versatile-fluo"
         version = _stardist_version(Path(model_path or ""))
+    elif method_id == "cellpose3":
+        from .model_store import CELLPOSE3_MODEL
+
+        labels = segment_cellpose3(
+            data, model_path=model_path or "", callback=callback, **parameters.method_options
+        )
+        model_id = CELLPOSE3_MODEL.model_id
+        version = "sha256:" + _digest(Path(model_path).expanduser().resolve())
     elif method_id == "cellpose":
         labels = segment_cellpose(
             data, model_path=model_path or "", callback=callback, **parameters.method_options

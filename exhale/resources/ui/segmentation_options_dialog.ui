@@ -131,6 +131,79 @@
        </item>
       </layout>
      </widget>
+     <widget class="QWidget" name="cellpose3Page">
+      <layout class="QFormLayout" name="cellpose3PageLayout">
+       <item row="0" column="0">
+        <widget class="QLabel" name="cellpose3MinSizeLabel">
+         <property name="text">
+          <string>Minimum nucleus area</string>
+         </property>
+        </widget>
+       </item>
+       <item row="0" column="1">
+        <widget class="QSpinBox" name="cellpose3MinSize">
+         <property name="minimum">
+          <number>1</number>
+         </property>
+         <property name="maximum">
+          <number>999999</number>
+         </property>
+         <property name="value">
+          <number>15</number>
+         </property>
+         <property name="suffix">
+          <string> px²</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="cellpose3FlowThresholdLabel">
+         <property name="text">
+          <string>Flow threshold</string>
+         </property>
+        </widget>
+       </item>
+       <item row="1" column="1">
+        <widget class="QDoubleSpinBox" name="cellpose3FlowThreshold">
+         <property name="minimum">
+          <double>0</double>
+         </property>
+         <property name="maximum">
+          <double>10</double>
+         </property>
+         <property name="value">
+          <double>0.7</double>
+         </property>
+         <property name="singleStep">
+          <double>0.1</double>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="0">
+        <widget class="QLabel" name="cellpose3CellprobThresholdLabel">
+         <property name="text">
+          <string>Cell probability threshold</string>
+         </property>
+        </widget>
+       </item>
+       <item row="2" column="1">
+        <widget class="QDoubleSpinBox" name="cellpose3CellprobThreshold">
+         <property name="minimum">
+          <double>-100</double>
+         </property>
+         <property name="maximum">
+          <double>100</double>
+         </property>
+         <property name="value">
+          <double>0</double>
+         </property>
+         <property name="singleStep">
+          <double>0.1</double>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
      <widget class="QWidget" name="monaiPage">
       <layout class="QFormLayout" name="monaiPageLayout">
        <item row="0" column="0"><widget class="QLabel" name="monaiSeedThresholdLabel"><property name="text"><string>Seed threshold</string></property></widget></item>

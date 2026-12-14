@@ -38,8 +38,23 @@ SEGMENTATION_METHODS = (
 )
 SEGMENTATION_METHODS += (
     SegmentationMethod(
+        method_id="cellpose3",
+        name="Cellpose 3",
+        required_modules=(
+            "torch",
+            "numba",
+            "cv2",
+            "fastremap",
+            "fill_voids",
+            "natsort",
+            "roifile",
+            "tqdm",
+        ),
+        has_options=True,
+    ),
+    SegmentationMethod(
         method_id="cellpose",
-        name="Cellpose",
+        name="Cellpose 4 (DINO)",
         required_modules=("torch", "torchvision", "cellpose", "dinov3"),
         has_options=True,
     ),
@@ -75,7 +90,9 @@ def check_installed_backends() -> None:
     """Exercise installed backends; reject partial installations instead of skipping them."""
     for method in SEGMENTATION_METHODS:
         # A framework alone may belong to an unrelated application.
-        package = "segmentation_models_pytorch" if method.method_id == "smp" else method.method_id
+        package = {"smp": "segmentation_models_pytorch", "cellpose3": "cellpose"}.get(
+            method.method_id, method.method_id
+        )
         if find_spec(package) is None:
             print(f"{method.name}: not installed")
             continue
@@ -85,6 +102,8 @@ def check_installed_backends() -> None:
         if method.method_id == "stardist":
             import_module("tensorflow")
             import_module("stardist.models")
+        elif method.method_id == "cellpose3":
+            import_module("exhale.analysis._cellpose3.models")
         elif method.method_id == "cellpose":
             module = import_module("cellpose.vit")
             if not callable(getattr(module, "dinov3_vitl16", None)):

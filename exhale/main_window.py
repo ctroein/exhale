@@ -312,7 +312,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.analysisRestoreMask.set_icon_name(icons.IconName.UNDO)
         self.analysisRun.setIcon(icons.icon(icons.IconName.START))
         self.analysisBatch.setIcon(icons.icon(icons.IconName.BATCH))
-        self.analysisAbort.setIcon(icons.icon(icons.IconName.STOP))
+        self.analysisAbort.set_icon_name(icons.IconName.STOP)
         self.analysisAddReference.setIcon(icons.icon(icons.IconName.ADD_LAYER))
         self.analysisAddClustering.setIcon(icons.icon(icons.IconName.ADD_LAYER))
         self.analysisAddComparison.setIcon(icons.icon(icons.IconName.ADD_LAYER))
@@ -338,6 +338,9 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.clusteringFit.set_icon_name(icons.IconName.MAXIMIZE)
         for button in self.findChildren(IconToolButton):
             button.reload_icon()
+        clustering = getattr(self, "clustering_controller", None)
+        if clustering is not None:
+            clustering.refresh_analysis_marker()
         controller = getattr(self, "analysis_controller", None)
         if controller is not None:
             controller.refresh_mask_markers()
@@ -444,8 +447,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
 Licensed under the MIT License.</p>
 <p><a href="https://github.com/ctroein/exhale">Project page on GitHub</a> –
 <a href="https://www.vr.se/english/swecris.html?project=2023-02821_Vinnova#/"
->Original Vinnova project</a></b>
-<b>Runtime environment</b>{runtime_environment_html()}
+>Original Vinnova project</a></p>
+<p><b>Runtime environment</b></p>{runtime_environment_html()}
 """,
             dialog,
         )

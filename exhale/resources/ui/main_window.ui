@@ -338,77 +338,378 @@
         <widget class="QSplitter" name="clusteringSplitter">
          <property name="orientation"><enum>Qt::Horizontal</enum></property>
          <property name="handleWidth"><number>8</number></property>
-         <widget class="QWidget" name="clusteringControlsWidget">
-          <layout class="QVBoxLayout" name="clusteringControlsLayout" stretch="0,0,0,1">
-           <item><widget class="QGroupBox" name="clusteringRunGroup"><property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="title"><string>Run clustering</string></property>
-            <layout class="QVBoxLayout" name="clusteringRunLayout">
-             <item><layout class="QGridLayout" name="clusteringRunSelectorsLayout" columnstretch="0,1">
-              <item row="0" column="0"><widget class="QLabel" name="clusteringMethodLabel"><property name="text"><string>Run method</string></property></widget></item>
-              <item row="0" column="1"><widget class="QComboBox" name="clusteringMethodCombo"/></item>
-              <item row="1" column="0"><widget class="QLabel" name="clusteringRunSampleLabel"><property name="text"><string>Sample</string></property></widget></item>
-              <item row="1" column="1"><widget class="QComboBox" name="clusteringRunSample"/></item>
-             </layout></item>
-             <item><widget class="QStackedWidget" name="clusteringOptionsStack"><property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Fixed"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property>
-              <widget class="QWidget" name="clusteringIntensityOptions"><layout class="QHBoxLayout" name="clusteringIntensityLayout">
-               <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-               <item><widget class="QLabel" name="clusteringClassesLabel"><property name="text"><string>Intensity classes</string></property></widget></item>
-               <item><widget class="QSpinBox" name="clusterMinK"><property name="minimum"><number>1</number></property><property name="value"><number>3</number></property></widget></item>
-               <item><widget class="QLabel" name="clusteringClassesTo"><property name="sizePolicy"><sizepolicy hsizetype="Fixed" vsizetype="Preferred"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="text"><string>to</string></property></widget></item>
-               <item><widget class="QSpinBox" name="clusterMaxK"><property name="minimum"><number>1</number></property><property name="maximum"><number>999</number></property><property name="value"><number>10</number></property></widget></item>
-              </layout></widget>
-              <widget class="QWidget" name="clusteringAbundanceOptions"><layout class="QHBoxLayout" name="clusteringMinimumLayout">
-               <property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
-               <item><widget class="QLabel" name="clusteringMinimumLabel"><property name="text"><string>Minimum cluster size</string></property></widget></item>
-               <item><widget class="QSpinBox" name="clusteringMinimum"><property name="minimum"><number>2</number></property><property name="maximum"><number>100000000</number></property><property name="suffix"><string> px</string></property></widget></item>
-                             <item><widget class="QPushButton" name="clusteringOptions"><property name="text"><string>Cutoffs…</string></property></widget></item>
-</layout></widget>
-             </widget></item>
-             <item><layout class="QHBoxLayout" name="clusteringRunButtons">
-              <item><widget class="QPushButton" name="clusteringRun"><property name="text"><string>Cluster sample</string></property></widget></item>
-              <item><widget class="QPushButton" name="clusteringBatch"><property name="text"><string>Batch…</string></property></widget></item>
-              <item><widget class="QPushButton" name="clusteringAbort"><property name="text"><string>Stop</string></property></widget></item>
-             </layout></item>
-             <item><widget class="QProgressBar" name="clusteringProgress"><property name="textVisible"><bool>false</bool></property></widget></item>
-           <item alignment="Qt::AlignRight"><widget class="QPushButton" name="clusteringExport"><property name="text"><string>Export results…</string></property></widget></item>
-            </layout>
-           </widget></item>
-           <item><spacer name="clusteringControlsSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeType"><enum>QSizePolicy::Maximum</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>24</height></size></property></spacer></item>
-           <item><widget class="QGroupBox" name="clusteringDisplayGroup"><property name="sizePolicy"><sizepolicy hsizetype="Preferred" vsizetype="Maximum"><horstretch>0</horstretch><verstretch>0</verstretch></sizepolicy></property><property name="title"><string>Display</string></property>
-            <layout class="QVBoxLayout" name="clusteringDisplayLayout">
-           <item><layout class="QHBoxLayout" name="clusteringAnalysisMethodLayout">
-            <item><widget class="QLabel" name="clusteringAnalysisMethodLabel"><property name="text"><string>Result method</string></property></widget></item>
-            <item><widget class="QComboBox" name="clusteringAnalysisMethod"><property name="toolTip"><string>Used for the viewer and downstream analysis.</string></property></widget></item>
-              <item><widget class="IconToolButton" name="clusteringRemove"/></item>
-           </layout></item>
-             <item><widget class="QLabel" name="clusteringResultScope"><property name="text"><string>Also used for downstream analysis</string></property></widget></item>
-           <item><layout class="QHBoxLayout" name="clusteringSampleLayout" stretch="1,3">
-            <item><widget class="QLabel" name="clusteringSampleLabel"><property name="text"><string>Sample</string></property></widget></item>
-            <item><widget class="QComboBox" name="clusteringSampleComboBox"/></item>
-           </layout></item>
-             <item><layout class="QHBoxLayout" name="clusteringElementLayout" stretch="1,3">
-              <item><widget class="QLabel" name="clusteringElementLabel"><property name="text"><string>Element</string></property></widget></item>
-              <item><widget class="QComboBox" name="clusteringElementCombo"/></item>
-             </layout></item>
-             <item><layout class="QHBoxLayout" name="clusteringCutoffLayout">
-              <item><widget class="QLabel" name="clusteringCutoffLabel"><property name="text"><string>Cutoff (× noise scale)</string></property></widget></item>
-              <item><widget class="QDoubleSpinBox" name="clusteringCutoff"><property name="decimals"><number>6</number></property><property name="minimum"><double>-0.01</double></property><property name="specialValueText"><string>—</string></property><property name="maximum"><double>1000</double></property><property name="singleStep"><double>0.5</double></property><property name="keyboardTracking"><bool>false</bool></property></widget></item>
-              <item><widget class="QCheckBox" name="clusteringAuto"><property name="text"><string>Auto</string></property></widget></item>
-             </layout></item>
-             <item><layout class="QGridLayout" name="clusteringLayerControls" columnstretch="0,0,0,0,1">
-              <item row="0" column="0"><widget class="QCheckBox" name="clusteringMapVisible"><property name="text"><string>Map</string></property><property name="checked"><bool>true</bool></property></widget></item>
-              <item row="0" column="1"><widget class="QWidget" name="clusteringMapColorHost"><layout class="QHBoxLayout" name="clusteringMapColorLayout"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property></layout></widget></item>
-              <item row="1" column="0"><widget class="QCheckBox" name="clusteringClustersVisible"><property name="text"><string>Clusters</string></property><property name="checked"><bool>true</bool></property></widget></item>
-              <item row="1" column="1"><widget class="QWidget" name="clusteringColorHost"><layout class="QHBoxLayout" name="clusteringColorLayout"><property name="leftMargin"><number>0</number></property><property name="topMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property></layout></widget></item>
-              <item row="1" column="2"><widget class="QSpinBox" name="clusteringOpacity"><property name="maximum"><number>100</number></property><property name="singleStep"><number>10</number></property><property name="value"><number>60</number></property><property name="suffix"><string>%</string></property><property name="focusPolicy"><enum>Qt::ClickFocus</enum></property></widget></item>
-              <item row="1" column="3"><widget class="IconToolButton" name="clusteringBlending"><property name="checkable"><bool>true</bool></property></widget></item>
-              <item row="0" column="4"><spacer name="clusteringColorSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-             </layout></item>
-             <item><widget class="QLabel" name="clusteringViewerHelp"><property name="text"><string>Combine layers more freely in the Segmentation viewer.</string></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-            </layout>
-           </widget></item>
-           <item><spacer name="clusteringBottomSpacer"><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-          </layout>
-         </widget>
+<widget class="QWidget" name="clusteringControlsWidget">
+ <layout class="QVBoxLayout" name="clusteringControlsLayout">
+  <item>
+   <layout class="QHBoxLayout" name="clusteringMethodLayout">
+    <item>
+     <widget class="QLabel" name="clusteringMethodLabel">
+      <property name="text">
+       <string>Method</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QComboBox" name="clusteringMethodCombo" />
+    </item>
+    <item>
+     <widget class="QPushButton" name="clusteringUseForAnalysis">
+      <property name="text">
+       <string>Use for analysis</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="IconToolButton" name="clusteringRemove" />
+    </item>
+   </layout>
+  </item>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringSampleLayout" stretch="1,3">
+    <item>
+     <widget class="QLabel" name="clusteringSampleLabel">
+      <property name="text">
+       <string>Sample</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QComboBox" name="clusteringSampleComboBox" />
+    </item>
+   </layout>
+  </item>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringElementLayout" stretch="1,3">
+    <item>
+     <widget class="QLabel" name="clusteringElementLabel">
+      <property name="text">
+       <string>Element</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QComboBox" name="clusteringElementCombo" />
+    </item>
+   </layout>
+  </item>
+  <item>
+   <widget class="QStackedWidget" name="clusteringOptionsStack">
+    <property name="sizePolicy">
+     <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
+      <horstretch>0</horstretch>
+      <verstretch>0</verstretch>
+     </sizepolicy>
+    </property>
+    <widget class="QWidget" name="clusteringIntensityOptions">
+     <layout class="QHBoxLayout" name="clusteringIntensityLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="clusteringClassesLabel">
+        <property name="text">
+         <string>Intensity classes</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSpinBox" name="clusterMinK">
+        <property name="minimum">
+         <number>1</number>
+        </property>
+        <property name="value">
+         <number>3</number>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QLabel" name="clusteringClassesTo">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="text">
+         <string>to</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSpinBox" name="clusterMaxK">
+        <property name="minimum">
+         <number>1</number>
+        </property>
+        <property name="maximum">
+         <number>999</number>
+        </property>
+        <property name="value">
+         <number>10</number>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+    <widget class="QWidget" name="clusteringAbundanceOptions">
+     <layout class="QHBoxLayout" name="clusteringMinimumLayout">
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="clusteringMinimumLabel">
+        <property name="text">
+         <string>Minimum cluster size</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QSpinBox" name="clusteringMinimum">
+        <property name="minimum">
+         <number>2</number>
+        </property>
+        <property name="maximum">
+         <number>100000000</number>
+        </property>
+        <property name="suffix">
+         <string> px</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </widget>
+  </item>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringCutoffLayout">
+    <item>
+     <widget class="QLabel" name="clusteringCutoffLabel">
+      <property name="text">
+       <string>Relative cutoff</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QDoubleSpinBox" name="clusteringCutoff">
+      <property name="decimals">
+       <number>2</number>
+      </property>
+      <property name="minimum">
+       <double>-0.01</double>
+      </property>
+      <property name="specialValueText">
+       <string>—</string>
+      </property>
+      <property name="maximum">
+       <double>1000</double>
+      </property>
+      <property name="singleStep">
+       <double>0.5</double>
+      </property>
+      <property name="keyboardTracking">
+       <bool>false</bool>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QCheckBox" name="clusteringAuto">
+      <property name="text">
+       <string>Auto</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QPushButton" name="clusteringOptions">
+      <property name="text">
+       <string>Cutoffs…</string>
+      </property>
+     </widget>
+    </item>
+   </layout>
+  </item>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringRunButtons">
+    <item>
+     <widget class="QPushButton" name="clusteringRun">
+      <property name="text">
+       <string>Cluster sample</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QPushButton" name="clusteringBatch">
+      <property name="text">
+       <string>Batch…</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QPushButton" name="clusteringAbort">
+      <property name="text">
+       <string>Stop</string>
+      </property>
+     </widget>
+    </item>
+   </layout>
+  </item>
+  <item>
+   <widget class="QProgressBar" name="clusteringProgress">
+    <property name="textVisible">
+     <bool>false</bool>
+    </property>
+   </widget>
+  </item>
+  <item alignment="Qt::AlignRight">
+   <widget class="QPushButton" name="clusteringExport">
+    <property name="text">
+     <string>Export results…</string>
+    </property>
+   </widget>
+  </item>
+  <item>
+   <layout class="QGridLayout" name="clusteringLayerControls" columnstretch="0,0,0,0,1">
+    <item row="0" column="0">
+     <widget class="QCheckBox" name="clusteringMapVisible">
+      <property name="text">
+       <string>Map</string>
+      </property>
+      <property name="checked">
+       <bool>true</bool>
+      </property>
+     </widget>
+    </item>
+    <item row="0" column="1">
+     <widget class="QWidget" name="clusteringMapColorHost">
+      <layout class="QHBoxLayout" name="clusteringMapColorLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+      </layout>
+     </widget>
+    </item>
+    <item row="1" column="0">
+     <widget class="QCheckBox" name="clusteringClustersVisible">
+      <property name="text">
+       <string>Clusters</string>
+      </property>
+      <property name="checked">
+       <bool>true</bool>
+      </property>
+     </widget>
+    </item>
+    <item row="1" column="1">
+     <widget class="QWidget" name="clusteringColorHost">
+      <layout class="QHBoxLayout" name="clusteringColorLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+      </layout>
+     </widget>
+    </item>
+    <item row="1" column="2">
+     <widget class="QSpinBox" name="clusteringOpacity">
+      <property name="maximum">
+       <number>100</number>
+      </property>
+      <property name="singleStep">
+       <number>10</number>
+      </property>
+      <property name="value">
+       <number>60</number>
+      </property>
+      <property name="suffix">
+       <string>%</string>
+      </property>
+      <property name="focusPolicy">
+       <enum>Qt::ClickFocus</enum>
+      </property>
+     </widget>
+    </item>
+    <item row="1" column="3">
+     <widget class="IconToolButton" name="clusteringBlending">
+      <property name="checkable">
+       <bool>true</bool>
+      </property>
+     </widget>
+    </item>
+    <item row="0" column="4">
+     <spacer name="clusteringColorSpacer">
+      <property name="orientation">
+       <enum>Qt::Horizontal</enum>
+      </property>
+      <property name="sizeHint" stdset="0">
+       <size>
+        <width>0</width>
+        <height>0</height>
+       </size>
+      </property>
+     </spacer>
+    </item>
+   </layout>
+  </item>
+  <item>
+   <widget class="QLabel" name="clusteringViewerHelp">
+    <property name="text">
+     <string>Combine layers more freely in the Segmentation viewer.</string>
+    </property>
+    <property name="wordWrap">
+     <bool>true</bool>
+    </property>
+   </widget>
+  </item>
+  <item>
+   <spacer name="clusteringBottomSpacer">
+    <property name="sizeType">
+     <enum>QSizePolicy::Expanding</enum>
+    </property>
+    <property name="orientation">
+     <enum>Qt::Vertical</enum>
+    </property>
+    <property name="sizeHint" stdset="0">
+     <size>
+      <width>0</width>
+      <height>0</height>
+     </size>
+    </property>
+   </spacer>
+  </item>
+ </layout>
+</widget>
          <widget class="QWidget" name="clusteringNapariWidget" native="true">
           <widget class="IconToolButton" name="clusteringSaveView"/>
           <widget class="IconToolButton" name="clusteringFit"/>
@@ -447,7 +748,7 @@
             <property name="rightMargin"><number>0</number></property>
             <property name="bottomMargin"><number>0</number></property>
            <item><widget class="QWidget" name="analysisControlsWidget">
-            <layout class="QVBoxLayout" name="verticalLayout_7" stretch="0,0,1,0,0,0">
+            <layout class="QVBoxLayout" name="verticalLayout_7" stretch="0,1">
              <property name="spacing">
               <number>5</number>
              </property>
@@ -465,8 +766,9 @@
                </item>
 </layout>
              </item>
-<item><widget class="QGroupBox" name="analysisRunGroup">
-<property name="title"><string>Run segmentation</string></property>
+<item><widget class="QTabWidget" name="analysisWorkflowTabs">
+ <widget class="QWidget" name="analysisRunPage">
+  <attribute name="title"><string>Run</string></attribute>
 <layout class="QVBoxLayout" name="analysisRunLayout">
 <item><layout class="QGridLayout" name="analysisSegmentationInputsLayout" columnstretch="0,1">
 <item row="0" column="0"><widget class="QLabel" name="analysisPipelineLabel"><property name="text"><string>Method</string></property></widget></item>
@@ -481,15 +783,19 @@
 </layout></item>
 </layout></item>
              <item>
-              <layout class="QHBoxLayout" name="horizontalLayout_8" stretch="1,0,3,0">
+              <layout class="QHBoxLayout" name="horizontalLayout_8" stretch="1,0">
                <item>
                 <widget class="QPushButton" name="analysisRun">
                  <property name="text">
-                  <string>Segment</string>
+                  <string>Segment sample</string>
                  </property>
                 </widget>
                </item>
 <item><widget class="QPushButton" name="analysisBatch"><property name="text"><string>Batch…</string></property></widget></item>
+              </layout>
+             </item>
+             <item>
+              <layout class="QHBoxLayout" name="analysisProgressLayout" stretch="1,0">
                <item>
                 <widget class="QProgressBar" name="analysisProgress">
                  <property name="value">
@@ -501,7 +807,7 @@
                 </widget>
                </item>
                <item>
-                <widget class="QPushButton" name="analysisAbort">
+                <widget class="IconToolButton" name="analysisAbort">
                  <property name="enabled">
                   <bool>false</bool>
                  </property>
@@ -513,8 +819,12 @@
               </layout>
              </item>
 <item><widget class="QLabel" name="analysisBatchStatus"><property name="textFormat"><enum>Qt::PlainText</enum></property><property name="text"><string/></property><property name="wordWrap"><bool>true</bool></property></widget></item>
-</layout></widget></item>
-<item><spacer name="analysisRunReviewSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeType"><enum>QSizePolicy::Maximum</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>24</height></size></property></spacer></item>
+<item><spacer name="analysisRunBottomSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+</layout>
+ </widget>
+ <widget class="QWidget" name="analysisInspectPage">
+  <attribute name="title"><string>Inspect</string></attribute>
+  <layout class="QVBoxLayout" name="analysisInspectLayout">
 <item><layout class="QHBoxLayout" name="analysisMaskHeadingLayout" stretch="0,1,0,0,0">
  <item><widget class="QLabel" name="analysisMaskLabel"><property name="text"><string>Segmentation mask</string></property></widget></item>
  <item><spacer name="analysisMaskActionsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
@@ -536,9 +846,13 @@
      <item><widget class="QLabel" name="analysisMaskNameLabel"><property name="text"><string>Name</string></property></widget></item>
      <item><widget class="QLineEdit" name="analysisMaskName"/></item>
     </layout></item>
-    <item><widget class="QCheckBox" name="analysisReviewedForTraining"><property name="text"><string>Reviewed and selected for training</string></property><property name="enabled"><bool>false</bool></property></widget></item>
+    <item><layout class="QHBoxLayout" name="analysisMaskChannelLayout" stretch="0,1">
+     <item><widget class="QLabel" name="analysisMaskChannelLabel"><property name="text"><string>Nuclei channel</string></property></widget></item>
+     <item><widget class="QLabel" name="analysisMaskChannel"><property name="textFormat"><enum>Qt::PlainText</enum></property><property name="text"><string>—</string></property></widget></item>
+    </layout></item>
+    <item><widget class="QCheckBox" name="analysisReviewedForTraining"><property name="text"><string>Reviewed for training and analysis</string></property><property name="enabled"><bool>false</bool></property></widget></item>
     <item><spacer name="analysisReviewSpacer"><property name="orientation"><enum>Qt::Vertical</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
-    <item alignment="Qt::AlignRight"><widget class="QPushButton" name="analysisExport"><property name="text"><string>Export…</string></property></widget></item>
+    <item alignment="Qt::AlignRight"><widget class="QPushButton" name="analysisExport"><property name="text"><string>Export mask…</string></property></widget></item>
    </layout>
   </widget>
   <widget class="QWidget" name="analysisEditingPage">
@@ -605,6 +919,9 @@
   </widget>
  </widget>
 </item>
+  </layout>
+ </widget>
+</widget></item>
 </layout>
            </widget></item>
            <item><widget class="QWidget" name="analysisLayersWidget">
@@ -1682,7 +1999,7 @@ Normalized distances are observed means divided by their random expectations. Pe
    </property>
   </action>
   <action name="actionExportTraining">
-   <property name="text"><string>Export training data…</string></property>
+   <property name="text"><string>Export training masks…</string></property>
   </action>
   <action name="actionOpenFile">
    <property name="text">
