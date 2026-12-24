@@ -87,6 +87,7 @@ def test_builder_uses_local_wheel_and_compiles_native_launcher(tmp_path, monkeyp
     config = json.loads((payload / "setup.json").read_text())
     assert config["wheel"] == wheel.name
     assert set(config["model_ids"].split(";")) == {
+        "cellpose3-xrf",
         "cellpose-dino-xrf",
         "stardist-2d-versatile-fluo",
         "monai-unet-xrf",

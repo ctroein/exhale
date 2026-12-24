@@ -2,14 +2,21 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
-from pathlib import Path
 
 import numpy as np
-from qtpy import QtCore, QtGui, QtSvg
+from qtpy import QtCore, QtGui
 
 from ..data.plotsettings import MatrixPlotSettings, MatrixPublicationSettings
+from .figure_export import (
+    POINTS_PER_MM,
+    draw_centered_text,
+    draw_color_bar,
+    publication_font,
+    write_pdf,
+    write_png,
+    write_svg,
+)
 from .matrixplots import (
     MatrixPlotSpec,
     MatrixTextLayout,
@@ -18,8 +25,6 @@ from .matrixplots import (
     matrix_text_layout,
     use_dark_text,
 )
-
-POINTS_PER_MM = 72.0 / 25.4
 
 
 @dataclass(frozen=True)
@@ -56,14 +61,8 @@ class MatrixExportOutcome:
     adjustments: tuple[str, ...]
 
 
-def _font(settings: MatrixPublicationSettings) -> QtGui.QFont:
-    font = QtGui.QFont(settings.font_family) if settings.font_family else QtGui.QFont()
-    font.setPixelSize(max(1, round(settings.font_size)))
-    return font
-
-
 def _measured_text(spec: MatrixPlotSpec, publication: MatrixPublicationSettings):
-    font = _font(publication)
+    font = publication_font(publication)
     metrics = QtGui.QFontMetricsF(font)
     return matrix_text_layout(
         spec,
@@ -240,73 +239,6 @@ def _contrasting_text(background: QtGui.QColor) -> QtGui.QColor:
     )
 
 
-def _draw_centered_text(painter, rect: QtCore.QRectF, text: str) -> None:
-    lines = text.splitlines()
-    if not lines:
-        return
-    metrics = painter.fontMetrics()
-    widths = [metrics.horizontalAdvance(line) for line in lines]
-    line_height = metrics.height()
-    block_width = max(widths)
-    top = rect.center().y() - len(lines) * line_height / 2
-    right = rect.center().x() + block_width / 2
-    for index, (line, width) in enumerate(zip(lines, widths, strict=True)):
-        baseline = top + index * line_height + metrics.ascent()
-        painter.drawText(QtCore.QPointF(right - width, baseline), line)
-
-
-def _draw_color_bar(painter, spec: MatrixPlotSpec, layout: MatrixPdfLayout):
-    rect = layout.color_bar
-    if rect is None:
-        return
-    text = layout.text
-    gradient = QtGui.QLinearGradient(rect.left(), rect.bottom(), rect.left(), rect.top())
-    for stop in spec.color_stops:
-        gradient.setColorAt(stop.position, QtGui.QColor(*stop.color))
-    painter.fillRect(rect, gradient)
-    painter.setPen(QtGui.QPen(QtGui.QColor("black"), 0.5))
-    painter.drawRect(rect)
-
-    tick_x = layout.color_bar_ticks_x
-    assert tick_x is not None
-    lower, upper = spec.levels
-    span = upper - lower
-    for value, label, major in matrix_color_bar_ticks(spec.levels, spec.decimals):
-        position = 0.5 if span == 0 else (value - lower) / span
-        y = rect.bottom() - position * rect.height()
-        tick_length = text.font_height * (0.3 if major else 0.15)
-        painter.drawLine(
-            QtCore.QPointF(rect.right(), y), QtCore.QPointF(rect.right() + tick_length, y)
-        )
-        if not major:
-            continue
-        text_rect = QtCore.QRectF(
-            tick_x,
-            y - text.font_height / 2,
-            text.color_bar_tick_width,
-            text.font_height,
-        )
-        painter.drawText(
-            text_rect,
-            QtCore.Qt.AlignmentFlag.AlignLeft | QtCore.Qt.AlignmentFlag.AlignVCenter,
-            label,
-        )
-
-    label_x = layout.color_bar_label_x
-    assert label_x is not None
-    painter.save()
-    painter.translate(label_x + text.color_bar_label_width, rect.center().y())
-    painter.rotate(-90)
-    label_rect = QtCore.QRectF(
-        -rect.height() / 2,
-        -text.font_height,
-        rect.height(),
-        text.font_height,
-    )
-    _draw_centered_text(painter, label_rect, spec.color_bar_label)
-    painter.restore()
-
-
 def _paint_matrix(
     painter: QtGui.QPainter,
     spec: MatrixPlotSpec,
@@ -321,7 +253,7 @@ def _paint_matrix(
     """
     painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
     painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
-    font = _font(publication)
+    font = publication_font(publication)
     painter.setFont(font)
     metrics = QtGui.QFontMetricsF(font)
     painter.fillRect(
@@ -354,7 +286,7 @@ def _paint_matrix(
             if spec.show_values and np.isfinite(value):
                 color = _interpolated_color(spec, float(value))
                 painter.setPen(_contrasting_text(color))
-                _draw_centered_text(painter, rect, matrix_cell_text(spec, row, column))
+                draw_centered_text(painter, rect, matrix_cell_text(spec, row, column))
 
     painter.setPen(QtGui.QPen(QtGui.QColor("black"), 0.5))
     if settings.cell_borders:
@@ -396,42 +328,31 @@ def _paint_matrix(
         painter.rotate(-45)
         painter.drawText(QtCore.QPointF(-advance, 0), label)
         painter.restore()
-    _draw_color_bar(painter, spec, layout)
-
-
-def _uniform_page_transform(painter, device_width, device_height, layout):
-    scale = min(device_width / layout.page_width, device_height / layout.page_height)
-    painter.translate(
-        (device_width - layout.page_width * scale) / 2,
-        (device_height - layout.page_height * scale) / 2,
-    )
-    painter.scale(scale, scale)
+    if layout.color_bar is not None:
+        draw_color_bar(
+            painter,
+            layout.color_bar,
+            spec.color_stops,
+            spec.levels,
+            matrix_color_bar_ticks(spec.levels, spec.decimals),
+            spec.color_bar_label,
+            layout.color_bar_ticks_x,
+            layout.text.color_bar_tick_width,
+            layout.color_bar_label_x,
+            layout.text.font_height,
+        )
 
 
 def export_matrix_pdf(spec, publication, settings, filename) -> MatrixExportOutcome:
     """Render a publication matrix to vector PDF."""
     spec, publication, outcome = prepare_matrix_export(spec, publication, settings)
     layout = outcome.layout
-    writer = QtGui.QPdfWriter(str(Path(filename)))
-    writer.setResolution(720)
-    writer.setPageSize(
-        QtGui.QPageSize(
-            QtCore.QSizeF(layout.page_width, layout.page_height),
-            QtGui.QPageSize.Unit.Point,
-            "EXHALE correlation matrix",
-            QtGui.QPageSize.SizeMatchPolicy.ExactMatch,
-        )
+    write_pdf(
+        layout,
+        settings,
+        filename,
+        lambda painter: _paint_matrix(painter, spec, publication, settings, layout),
     )
-    writer.setPageMargins(QtCore.QMarginsF(0, 0, 0, 0), QtGui.QPageLayout.Unit.Point)
-    painter = QtGui.QPainter(writer)
-    if not painter.isActive():
-        raise OSError(f"Could not create PDF {filename}")
-    try:
-        rect = writer.pageLayout().paintRectPixels(writer.resolution())
-        _uniform_page_transform(painter, rect.width(), rect.height(), layout)
-        _paint_matrix(painter, spec, publication, settings, layout)
-    finally:
-        painter.end()
     return outcome
 
 
@@ -439,22 +360,12 @@ def export_matrix_png(spec, publication, settings, filename) -> MatrixExportOutc
     """Render a publication matrix to a raster image at the selected DPI."""
     spec, publication, outcome = prepare_matrix_export(spec, publication, settings)
     layout = outcome.layout
-    scale = settings.dpi / 72.0
-    width = max(1, round(layout.page_width * scale))
-    height = max(1, round(layout.page_height * scale))
-    image = QtGui.QImage(width, height, QtGui.QImage.Format.Format_ARGB32)
-    dots_per_meter = round(settings.dpi / 0.0254)
-    image.setDotsPerMeterX(dots_per_meter)
-    image.setDotsPerMeterY(dots_per_meter)
-    image.fill(QtGui.QColor("white"))
-    painter = QtGui.QPainter(image)
-    try:
-        _uniform_page_transform(painter, width, height, layout)
-        _paint_matrix(painter, spec, publication, settings, layout)
-    finally:
-        painter.end()
-    if not image.save(str(Path(filename)), "PNG"):
-        raise OSError(f"Could not create PNG {filename}")
+    write_png(
+        layout,
+        settings,
+        filename,
+        lambda painter: _paint_matrix(painter, spec, publication, settings, layout),
+    )
     return outcome
 
 
@@ -462,38 +373,10 @@ def export_matrix_svg(spec, publication, settings, filename) -> MatrixExportOutc
     """Render a publication matrix as native SVG vector shapes and text."""
     spec, publication, outcome = prepare_matrix_export(spec, publication, settings)
     layout = outcome.layout
-    coordinate_scale = 100
-    pixel_scale = settings.dpi / 72.0
-    width = max(1, round(layout.page_width * pixel_scale))
-    height = max(1, round(layout.page_height * pixel_scale))
-    generator = QtSvg.QSvgGenerator()
-    generator.setFileName(str(Path(filename)))
-    generator.setTitle("EXHALE correlation matrix")
-    generator.setResolution(settings.dpi)
-    generator.setSize(QtCore.QSize(width, height))
-    generator.setViewBox(
-        QtCore.QRect(
-            0,
-            0,
-            round(layout.page_width * coordinate_scale),
-            round(layout.page_height * coordinate_scale),
-        )
+    write_svg(
+        layout,
+        settings,
+        filename,
+        lambda painter: _paint_matrix(painter, spec, publication, settings, layout),
     )
-    painter = QtGui.QPainter(generator)
-    if not painter.isActive():
-        raise OSError(f"Could not create SVG {filename}")
-    try:
-        painter.scale(coordinate_scale, coordinate_scale)
-        _paint_matrix(painter, spec, publication, settings, layout)
-    finally:
-        painter.end()
-    path = Path(filename)
-    contents = path.read_text(encoding="utf-8")
-    contents = re.sub(
-        r'(<svg\s+width=")[^"]+("\s+height=")[^"]+("\s)',
-        rf"\g<1>{width}px\g<2>{height}px\g<3>",
-        contents,
-        count=1,
-    )
-    path.write_text(contents, encoding="utf-8")
     return outcome

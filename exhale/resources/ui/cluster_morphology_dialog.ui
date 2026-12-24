@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ClusterMorphologyDialog</class>
+ <widget class="QDialog" name="ClusterMorphologyDialog">
+  <property name="windowTitle"><string>Cluster morphology</string></property>
+  <property name="geometry">
+   <rect><x>0</x><y>0</y><width>1040</width><height>630</height></rect>
+  </property>
+  <layout class="QVBoxLayout" name="morphologyLayout">
+   <item>
+    <widget class="QSplitter" name="morphologySplitter">
+     <property name="orientation"><enum>Qt::Vertical</enum></property>
+     <property name="childrenCollapsible"><bool>false</bool></property>
+     <widget class="ResultTableView" name="morphologySummary"/>
+     <widget class="QSplitter" name="morphologyDetails">
+      <property name="orientation"><enum>Qt::Horizontal</enum></property>
+      <property name="childrenCollapsible"><bool>false</bool></property>
+      <widget class="ResultTableView" name="morphologyClusters"/>
+      <widget class="QWidget" name="morphologyPlotHost">
+       <layout class="QVBoxLayout" name="morphologyPlotLayout">
+        <property name="leftMargin"><number>0</number></property>
+        <property name="topMargin"><number>0</number></property>
+        <property name="rightMargin"><number>0</number></property>
+        <property name="bottomMargin"><number>0</number></property>
+       </layout>
+      </widget>
+     </widget>
+    </widget>
+   </item>
+   <item>
+    <widget class="QLabel" name="morphologyRegionStatus">
+     <property name="wordWrap"><bool>true</bool></property>
+    </widget>
+   </item>
+   <item>
+    <layout class="QHBoxLayout" name="morphologyActions">
+     <item>
+      <widget class="QLabel" name="morphologyStatus">
+       <property name="wordWrap"><bool>true</bool></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="morphologyExport">
+       <property name="text"><string>Export CSV…</string></property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QDialogButtonBox" name="morphologyButtons">
+       <property name="standardButtons"><set>QDialogButtonBox::Close</set></property>
+      </widget>
+     </item>
+    </layout>
+   </item>
+  </layout>
+ </widget>
+ <customwidgets><customwidget><class>ResultTableView</class><extends>QTableView</extends><header>exhale.widgets</header></customwidget></customwidgets>
+ <resources/>
+ <connections/>
+</ui>

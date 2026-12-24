@@ -24,7 +24,7 @@ class IconName(str, Enum):
     SETTINGS = "settings.svg"
     ADJUSTMENTS = "adjustments.svg"
     LOCK = "lock.svg"
-    REVIEWED = "checkmark.svg"
+    CHECKMARK = "checkmark.svg"
     HELP = "help.svg"
     INFO = "info-circle.svg"
     QUIT = "x-mark.svg"
@@ -159,7 +159,7 @@ def svg_icon(path: Path):
 
 def mask_status_icon(locked: bool, reviewed: bool, extent: int, pixel_ratio: float) -> QtGui.QIcon:
     """Compose independent mask lock/review markers at the widget's display scale."""
-    symbols = ([IconName.LOCK] if locked else []) + ([IconName.REVIEWED] if reviewed else [])
+    symbols = ([IconName.LOCK] if locked else []) + ([IconName.CHECKMARK] if reviewed else [])
     if not symbols:
         return QtGui.QIcon()
     pixmap = QtGui.QPixmap(round(extent * len(symbols) * pixel_ratio), round(extent * pixel_ratio))

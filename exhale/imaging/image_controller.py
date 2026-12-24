@@ -6,13 +6,15 @@ from functools import partial
 
 from qtpy import QtCore, QtGui, QtWidgets
 
-from ..data.imagesettings import Colorschemes, ImageSettings, Layouts, Scalebars
+from ..analysis.matrix_export_dialog import export_image_dialog
+from ..analysis.view_export import ImageView, export_composition, export_view
+from ..data.imagesettings import Colorschemes, ImageSettings, Layouts
 from ..data.source_refs import SourceUnavailableError
-from ..project.projectmanager import EXPORT_DIRECTORY_SETTING
 from ..tooltips import IMAGE_SETTINGS_DIALOG, apply_tooltips
 from .image_settings_dialog import ImageSettingsDialog
-from .imagecomposer import ImageComposer
+from .imagecomposer import ImageComposer, _array_to_rgba
 from .listwidgets import ElementListWidget, ImageElementBox, ImageHeaderBox, ImageListWidget
+from .scalebar import ScaleBarControls, edit_scale_bar
 
 
 class ImageController:
@@ -35,26 +37,15 @@ class ImageController:
 
         dialog = ImageSettingsDialog(window)
         self.settings_dialog = dialog
-        self.scalebar_color = dialog.composeScalebarColor
-        self.scalebar_background_enabled = dialog.composeScalebarBg
-        self.scalebar_background_color = dialog.composeScalebarBgColor
-        self.scalebar = dialog.composeScalebar
-        self.font_size = dialog.composeFontsize
-        self.dpi = dialog.composeDPI
         self.panel_labels = dialog.composePanelLabels
         self.element_labels = dialog.composeElementLabels
-        self.element_borders = dialog.composeElementBorders
         self.colored_element_labels = dialog.composeElementLabelsColored
         self.panel_label_color = dialog.composePanelLabelColor
-        self.apply_project_defaults_button = dialog.applyProjectDefaults
-        self.use_as_project_defaults_button = dialog.useAsProjectDefaults
         apply_tooltips(dialog, IMAGE_SETTINGS_DIALOG)
-
-        window.composeSettings.clicked.connect(dialog.show)
-        window.composeSettings.clicked.connect(dialog.raise_)
-        dialog.buttonBox.clicked.connect(dialog.hide)
-        self.apply_project_defaults_button.clicked.connect(self.apply_project_defaults)
-        self.use_as_project_defaults_button.clicked.connect(self.use_as_project_defaults)
+        defaults = QtWidgets.QMenu(window.composeSettings)
+        defaults.addAction("Apply project defaults", self.apply_project_defaults)
+        defaults.addAction("Use as project defaults", self.use_as_project_defaults)
+        window.composeSettings.setMenu(defaults)
 
     def setup(self) -> None:
         """Build image controls and connect their behavior."""
@@ -93,6 +84,7 @@ class ImageController:
         window.imageElementButtonGroup.buttonClicked.connect(self._edit_image_element)
         window.addImageButton.clicked.connect(self.create_image)
         window.deleteImageButton.clicked.connect(self._delete_image)
+        window.showImagesFromAllSamples.toggled.connect(lambda: self.refresh_list(keep_editor=True))
         window.imageList.itemChanged.connect(self._rename_image)
         window.imageList.currentItemChanged.connect(self._image_selected)
 
@@ -102,26 +94,21 @@ class ImageController:
         window.composeColors.currentIndexChanged.connect(self._colors_changed)
         for colorscheme in Colorschemes:
             window.composeColors.addItem(colorscheme.description)
-        for scalebar in Scalebars:
-            self.scalebar.addItem(scalebar.description)
         for signal in (
-            self.scalebar_color.colorChanged,
-            self.scalebar_background_color.colorChanged,
-            self.scalebar_background_enabled.toggled,
-            self.scalebar.currentIndexChanged,
-            self.font_size.valueChanged,
-            self.dpi.valueChanged,
             self.panel_labels.toggled,
             self.element_labels.toggled,
-            self.element_borders.toggled,
+            window.composePanels.currentIndexChanged,
             self.colored_element_labels.toggled,
             self.panel_label_color.colorChanged,
         ):
             signal.connect(self._presentation_changed)
 
+        window.elementPlot.view_box.frameChanged.connect(self._frame_changed)
+        window.elementPlot.scale_button.clicked.connect(self._edit_scale_bar)
+        window.scaleBarChanged.connect(self._refresh_scale_bar)
         window.elementPlot.pixelHovered.connect(self._mouse_over_plot)
         window.elementPlot.pixelClicked.connect(self._plot_clicked)
-        window.composeSave.clicked.connect(self.export_image)
+        window.elementPlot.export_button.clicked.connect(self.export_image)
         window.elementList.model().dataChanged.connect(self.sync_element_choices)
         window.channelsChanged.connect(self.sync_element_choices)
         self.initialize_empty_project()
@@ -141,15 +128,9 @@ class ImageController:
         for widget in (
             window.composeLayoutCB,
             window.composeColors,
-            window.composeSave,
             window.composeSettings,
-            self.scalebar,
-            self.scalebar_color,
-            self.scalebar_background_enabled,
-            self.scalebar_background_color,
-            self.element_borders,
-            self.apply_project_defaults_button,
-            self.use_as_project_defaults_button,
+            window.composePanelsLabel,
+            window.composePanels,
         ):
             widget.setEnabled(enabled)
         window.imageHeaderBox.setWidgetsEnabled(enabled)
@@ -168,18 +149,75 @@ class ImageController:
         window = self.window
         image.setColorscheme(Colorschemes(window.composeColors.currentIndex()))
         image.setLayout(Layouts(window.composeLayoutCB.currentIndex()))
-        image.setScalebar(Scalebars(self.scalebar.currentIndex()))
-        image.setScalebarColors(
-            self.scalebar_color.color(),
-            self.scalebar_background_color.color(),
-            0.5 if self.scalebar_background_enabled.isChecked() else None,
-        )
-        image.setFontsize(self.font_size.value())
-        image.setDPI(self.dpi.value())
         image.setLabels(self.panel_labels.isChecked(), self.element_labels.isChecked())
         image.setPanelLabelColor(self.panel_label_color.color())
-        image.setElementBorders(self.element_borders.isChecked())
+        image.setElementBorders(window.composePanels.currentIndex() == 0)
+        image.channel_panels = window.composePanels.currentIndex() == 1
         image.setElementLabelsColored(self.colored_element_labels.isChecked())
+
+    def _frame_changed(self, frame):
+        image = self.current_image
+        if image is not None and image.frame != frame:
+            image.frame = frame
+            self.update_composed_image()
+            self.window.project_state_manager.project_changed()
+
+    def _edit_scale_bar(self):
+        canvas = self.window.elementPlot
+        if canvas.composition_description is None:
+            edit_scale_bar(self.window, "element-maps")
+            return
+        image = self.current_image
+        dialog = self.settings_dialog
+        width = (
+            canvas.view_box.width()
+            * canvas.view_box.full_image_rect.width()
+            / canvas.view_box.viewRect().width()
+        )
+        if width <= 0:
+            return
+        dialog.labelSize.setMaximum(width)
+        dialog.labelSize.setValue(image.font_ratio * width)
+        controls = ScaleBarControls(image, dialog)
+        dialog.scaleLayout.addWidget(controls)
+
+        def change_size(value):
+            image.font_ratio = value / width
+            self.window.scaleBarChanged.emit(image)
+
+        def change_bar():
+            controls.store(image)
+            self.window.scaleBarChanged.emit(image)
+
+        dialog.labelSize.valueChanged.connect(change_size)
+        controls.changed.connect(change_bar)
+        try:
+            dialog.exec()
+        finally:
+            dialog.labelSize.valueChanged.disconnect(change_size)
+            dialog.scaleLayout.removeWidget(controls)
+            controls.setParent(None)
+            controls.deleteLater()
+
+    def _update_panel_controls(self):
+        enabled = self.current_image is not None and self.current_image.layout != Layouts.MERGED
+        for widget in (
+            self.window.composePanels,
+            self.window.composePanelsLabel,
+            self.panel_labels,
+            self.panel_label_color,
+            self.element_labels,
+        ):
+            widget.setEnabled(enabled)
+        self.colored_element_labels.setEnabled(enabled and self.element_labels.isChecked())
+
+    def _refresh_scale_bar(self, settings):
+        canvas = self.window.elementPlot
+        if canvas.composition_description is not None:
+            if settings is None or settings is self.current_image:
+                self.update_composed_image()
+        else:
+            canvas.scale_overlay.update()
 
     def apply_project_defaults(self) -> None:
         if self.current_image is None:
@@ -195,37 +233,42 @@ class ImageController:
         if self.current_image is None:
             return
         self.window.project_data.image_defaults.applyPresentationFrom(self.current_image)
-        self.window.project_state_manager.project_changed()
+        self.window.scaleBarChanged.emit(self.window.project_data.image_defaults)
 
-    def refresh_list(self, sample_id, selected_image_id=None) -> None:
+    def _add_image_row(self, image_id, image):
+        samples = self.window.loadedFileComboBox
+        label = samples.itemText(samples.findData(image.sample_id))
+        self.window.imageList.addImage(image_id, image, label)
+
+    def refresh_list(self, *, keep_editor=False) -> None:
+        """A scope change should leave the active element or image editor untouched."""
         window = self.window
-        if selected_image_id is None:
-            item = window.imageList.currentItem()
-            if item is not None:
-                selected_image_id = item.data(0, ImageListWidget.IMG_NUM_ROLE)
-
-        self.current_image = None
-        with QtCore.QSignalBlocker(window.imageList):
-            window.imageList.clear()
+        images = window.imageList
+        show_all = window.showImagesFromAllSamples.isChecked()
+        sample_id = window.loadedFileComboBox.currentData()
+        current = images.currentItem()
+        selected_id = current.data(0, ImageListWidget.IMG_NUM_ROLE) if current else None
+        with QtCore.QSignalBlocker(images):
+            images.clear()
+            images.setHeaderHidden(not show_all)
+            images.setColumnHidden(1, not show_all)
+            selected = None
             for image_id, image in sorted(window.project_data.images.items()):
-                if image.sample_id == sample_id and sample_id is not None:
-                    window.imageList.addImage(image_id, image)
-            row = next(
-                (
-                    row
-                    for row in range(window.imageList.topLevelItemCount())
-                    if window.imageList.topLevelItem(row).data(0, ImageListWidget.IMG_NUM_ROLE)
-                    == selected_image_id
-                ),
-                0 if window.imageList.topLevelItemCount() else -1,
-            )
-            window.imageList.setCurrentItem(window.imageList.topLevelItem(row))
+                if image.sample_id is None or (not show_all and image.sample_id != sample_id):
+                    continue
+                self._add_image_row(image_id, image)
+                if image.sample_id == sample_id and (
+                    image_id == selected_id or (selected is None and not keep_editor)
+                ):
+                    selected = images.currentItem()
+            images.setCurrentItem(selected)
 
-        if window.imageList.currentItem() is not None:
-            image_id = window.imageList.currentItem().data(0, ImageListWidget.IMG_NUM_ROLE)
-            self.show_image(image_id)
-            self.update_composed_image(reset_view=True)
+        if keep_editor:
+            return
+        if selected is not None:
+            self._image_selected(selected, None)
         else:
+            self.current_image = None
             self.set_controls_enabled(False)
             window.elementPlot.clear_image()
 
@@ -241,7 +284,7 @@ class ImageController:
             sample.asset_ids,
         )
         images[image_id] = image
-        self.window.imageList.addImage(image_id, image)
+        self._add_image_row(image_id, image)
 
     def sample_element_for_slot(self, image, slot):
         sample = self.window.project_data.samples[image.sample_id]
@@ -288,29 +331,20 @@ class ImageController:
         for control, value in (
             (window.composeLayoutCB, image.layout.value),
             (window.composeColors, image.colorscheme.value),
-            (self.scalebar, image.scalebar.value),
+            (window.composePanels, 1 if image.channel_panels else 0 if image.elementBorders else 2),
         ):
             with QtCore.QSignalBlocker(control):
                 control.setCurrentIndex(value)
         for control, value in (
-            (self.scalebar_background_enabled, image.scalebarBgAlpha is not None),
             (self.panel_labels, image.panelLabels),
             (self.element_labels, image.elementLabels),
-            (self.element_borders, image.elementBorders),
             (self.colored_element_labels, image.elementLabelsColored),
         ):
             with QtCore.QSignalBlocker(control):
                 control.setChecked(value)
-        for control, value in (
-            (self.scalebar_color, image.scalebarColor),
-            (self.scalebar_background_color, image.scalebarBgColor),
-            (self.panel_label_color, image.panelLabelColor),
-        ):
-            with QtCore.QSignalBlocker(control):
-                control.setColor(value)
-        for control, value in ((self.font_size, image.fontsize), (self.dpi, image.dpi)):
-            with QtCore.QSignalBlocker(control):
-                control.setValue(value)
+        self._update_panel_controls()
+        with QtCore.QSignalBlocker(self.panel_label_color):
+            self.panel_label_color.setColor(image.panelLabelColor)
         with QtCore.QSignalBlocker(window.imageHeaderBox):
             window.imageHeaderBox.setColor(image.borderColor)
             window.imageHeaderBox.border.setValue(image.borderWidth)
@@ -428,6 +462,7 @@ class ImageController:
     def _layout_changed(self) -> None:
         if self.current_image is not None:
             self.current_image.setLayout(Layouts(self.window.composeLayoutCB.currentIndex()))
+            self._update_panel_controls()
             self.select_element(-1, reset_view=True)
 
     def _colors_changed(self) -> None:
@@ -441,11 +476,20 @@ class ImageController:
     def _presentation_changed(self) -> None:
         if self.current_image is not None:
             self.store_settings(self.current_image)
+            self._update_panel_controls()
             self.select_element(-1)
 
     def _image_selected(self, current, _previous) -> None:
         if current is not None:
-            self.show_image(current.data(0, ImageListWidget.IMG_NUM_ROLE))
+            image_id = current.data(0, ImageListWidget.IMG_NUM_ROLE)
+            sample_id = self.window.project_data.images[image_id].sample_id
+            samples = self.window.loadedFileComboBox
+            if sample_id is not None and samples.currentData() != sample_id:
+                # A normal sample change rebuilds the list containing this very item.
+                with QtCore.QSignalBlocker(samples):
+                    samples.setCurrentIndex(samples.findData(sample_id))
+                self.window.element_controller.refresh_sample_elements()
+            self.show_image(image_id)
             self.update_composed_image(reset_view=True)
 
     def _mouse_over_plot(self, canvas_pixel) -> None:
@@ -513,23 +557,60 @@ class ImageController:
             self.window.imageElementBoxes[slot].edit.click()
 
     def export_image(self) -> None:
-        image = self.current_image
-        if image is None:
+        """Export the visible panel layout or the displayed, normalized single map."""
+        canvas = self.window.elementPlot
+        bounds = canvas.view_box.full_image_rect
+        if bounds is None:
             return
-        directory = self.window.project_manager.default_export_directory()
-        if directory is None:
+        visible = canvas.view_box.viewRect().intersected(bounds)
+        if visible.isEmpty():
             return
-        filters = ImageComposer.get_format_filters()
-        filename = self.window.askFileName(
-            title="Save composed image",
-            filter=";;".join(filters),
-            settingname=EXPORT_DIRECTORY_SETTING,
-            save=True,
-            defaultfilename=image.name + ".png",
-            directory=directory,
+        left, top, right, bottom = (round(v, 8) for v in visible.getCoords())
+        region = QtCore.QRectF(
+            QtCore.QPointF(left, top), QtCore.QPointF(right, bottom)
+        ).toAlignedRect()
+        description = canvas.composition_description
+        if description is None:
+            image = canvas.scale_settings
+            element = self.window.element_controller.current_element
+            name = element.name if element is not None else "Element map"
+            spec = ImageView(
+                region.width(),
+                region.height(),
+                image,
+                plot_type="element-maps",
+            )
+            pixels = canvas.image_item.image
+
+            def render(publication, settings, filename):
+                x, y, w, h = region.getRect()
+                crop = pixels[y : y + h, x : x + w]
+                export_view(
+                    spec,
+                    _array_to_rgba(crop) if crop.ndim == 2 else crop,
+                    publication,
+                    settings,
+                    filename,
+                )
+
+        else:
+            image = self.current_image
+            name = image.name
+            region = QtCore.QRect(0, 0, *description.size)
+            spec = ImageView(
+                region.width(), region.height(), image, image_local=True, composition=True
+            )
+
+            def render(publication, settings, filename):
+                export_composition(spec, self.composer, region, publication, settings, filename)
+
+        export_image_dialog(
+            self.window,
+            spec,
+            name.replace("/", "_").replace("\\", "_"),
+            render,
+            extra_formats=True,
         )
-        if filename is not None:
-            self.composer.compose(image, filename)
 
     def sync_element_choices(self) -> None:
         window = self.window

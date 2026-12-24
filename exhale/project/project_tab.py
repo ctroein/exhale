@@ -133,6 +133,8 @@ class ProjectTab(QtCore.QObject):
         self._size_column_min_width = 0
 
         self.sampleTree.currentItemChanged.connect(self._tree_selection_changed)
+        self.sampleTree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.sampleTree.customContextMenuRequested.connect(self._sample_menu)
         self.sampleTree.itemDoubleClicked.connect(self._begin_tree_edit)
         self.sampleTree.itemChanged.connect(self._tree_item_changed)
         self.channelList.itemChanged.connect(self._project_channel_check_changed)
@@ -140,11 +142,26 @@ class ProjectTab(QtCore.QObject):
         self.addProjectFilesButton.clicked.connect(window.source_manager.select_and_open_files)
         self.addSampleFilesButton.clicked.connect(self._add_files_to_sample)
         self.removeButton.clicked.connect(self._remove_selected)
+        self.sampleTree.itemSelectionChanged.connect(self._update_selection_controls)
+        delete = QtWidgets.QShortcut(QtGui.QKeySequence(Qt.Key_Delete), self.sampleTree)
+        delete.setContext(Qt.WidgetShortcut)
+        delete.setAutoRepeat(False)
+        delete.activated.connect(self.removeButton.click)
         self.resolutionValue.valueChanged.connect(self._resolution_changed)
         self.resolutionUnits.currentTextChanged.connect(self._resolution_changed)
         self.abundanceUnitsValue.textEdited.connect(self._abundance_units_changed)
         self._sync_resolution_controls()
         self._sync_abundance_units_control()
+
+    def _sample_menu(self, position):
+        item = self.sampleTree.itemAt(position)
+        if item is None or item.data(0, self.NODE_KIND_ROLE) != "sample":
+            return
+        sample_id = item.data(0, self.NODE_ID_ROLE)
+        menu = QtWidgets.QMenu(self.sampleTree)
+        import_action = menu.addAction("Import region annotation…")
+        if menu.exec(self.sampleTree.viewport().mapToGlobal(position)) is import_action:
+            self.window.source_manager.import_region_annotation(sample_id)
 
     def eventFilter(self, watched, event):
         if watched is self._sample_tree_viewport and event.type() in (
@@ -471,9 +488,8 @@ class ProjectTab(QtCore.QObject):
     def _update_selection_controls(self):
         sample_id = self.selected_sample_id()
         sample = self.project.samples.get(sample_id)
-        item = self.sampleTree.currentItem()
         self.addSampleFilesButton.setEnabled(sample is not None)
-        self.removeButton.setEnabled(sample is not None and item is not None)
+        self.removeButton.setEnabled(bool(self.sampleTree.selectedItems()))
 
     def _begin_tree_edit(self, item, column):
         kind = item.data(0, self.NODE_KIND_ROLE)
@@ -600,7 +616,7 @@ class ProjectTab(QtCore.QObject):
         )
         for image in self.window.project_data.images.values():
             image.resolution = list(self.project.image_defaults.resolution)
-        self._mark_changed()
+        self.window.scaleBarChanged.emit(None)
 
     def _sync_resolution_controls(self):
         value, units = self.project.image_defaults.resolution
@@ -630,26 +646,37 @@ class ProjectTab(QtCore.QObject):
             self.window.source_manager.open_files(filenames, sample_id=sample_id)
 
     def _remove_selected(self):
-        sample_id = self.selected_sample_id()
-        asset_id = self.selected_asset_id()
-        if sample_id is None:
+        items = self.sampleTree.selectedItems()
+        samples = [item.data(0, self.NODE_ID_ROLE) for item in items if item.parent() is None]
+        assets = [
+            item.data(0, self.NODE_ID_ROLE)
+            for item in items
+            if item.parent() is not None and not item.parent().isSelected()
+        ]
+        if not samples and not assets:
             return
-        subject = (
-            Path(self.project.assets[asset_id].path).name
-            if asset_id is not None
-            else self.project.samples[sample_id].name
-        )
+        if len(samples) + len(assets) == 1:
+            name = (
+                self.project.samples[samples[0]].name
+                if samples
+                else Path(self.project.assets[assets[0]].path).name
+            )
+            subject = repr(name)
+        else:
+            counts = []
+            if samples:
+                counts.append(f"{len(samples)} sample{'s' if len(samples) != 1 else ''}")
+            if assets:
+                kind = "additional file" if samples else "file"
+                counts.append(f"{len(assets)} {kind}{'s' if len(assets) != 1 else ''}")
+            subject = " and ".join(counts)
         if (
             QtWidgets.QMessageBox.question(
-                self.window, "Remove project data", f"Remove {subject!r} from the project?"
+                self.window, "Remove project data", f"Remove {subject} from the project?"
             )
-            != QtWidgets.QMessageBox.Yes
+            == QtWidgets.QMessageBox.Yes
         ):
-            return
-        if asset_id is not None:
-            self.window.source_manager.remove_project_asset(asset_id)
-        else:
-            self.window.source_manager.remove_project_sample(sample_id)
+            self.window.source_manager.remove_project_items(samples, assets)
 
     def _mark_changed(self):
         if hasattr(self.window, "project_state_manager"):

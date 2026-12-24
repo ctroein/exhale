@@ -7,6 +7,8 @@
 - [`development.md`](development.md) defines coding, documentation, testing,
   compatibility, and release conventions.
 
+See the [to-do list](todo.md) for proposed changes.
+
 ## Instructions for AI coding agents
 
 Keep these documents descriptive of the current code. Plans and temporary

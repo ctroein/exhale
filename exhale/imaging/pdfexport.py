@@ -1,23 +1,13 @@
 """Hybrid PDF rendering for composed images."""
 
+import math
 from pathlib import Path
 
 import numpy as np
 from qtpy import QtCore, QtGui
 
-from .imagecomposer import (
-    LinePrimitive,
-    RasterPrimitive,
-    RectanglePrimitive,
-    TextPrimitive,
-    _array_to_rgba,
-    _outline_color,
-    _qt_text_path,
-)
-
-
-def _color(rgba):
-    return QtGui.QColor(*rgba)
+from .annotations import paint_annotation
+from .imagecomposer import RasterPrimitive, _array_to_rgba
 
 
 def _qimage(array):
@@ -33,57 +23,10 @@ def _qimage(array):
     return image.copy()
 
 
-def _draw_rectangle(painter, primitive):
-    x0, y0, x1, y1 = primitive.box
-    outer_width = x1 - x0 + 1
-    outer_height = y1 - y0 + 1
-    if primitive.fill is not None:
-        painter.fillRect(QtCore.QRectF(x0, y0, outer_width, outer_height), _color(primitive.fill))
-    if primitive.outline is None:
-        return
-
-    width = primitive.width
-    color = _color(primitive.outline)
-    painter.fillRect(QtCore.QRectF(x0, y0, outer_width, width), color)
-    painter.fillRect(QtCore.QRectF(x0, y1 - width + 1, outer_width, width), color)
-    inner_height = max(0, outer_height - 2 * width)
-    if inner_height:
-        painter.fillRect(QtCore.QRectF(x0, y0 + width, width, inner_height), color)
-        painter.fillRect(QtCore.QRectF(x1 - width + 1, y0 + width, width, inner_height), color)
-
-
-def _text_path(primitive):
-    path = _qt_text_path(primitive.text, primitive.font_size, primitive.font_family)
-    bounds = path.boundingRect()
-    horizontal = primitive.anchor[0]
-    x = primitive.xy[0]
-    if horizontal == "l":
-        x -= bounds.left()
-    elif horizontal == "r":
-        x -= bounds.right()
-    else:
-        x -= bounds.center().x()
-    return path.translated(x, primitive.xy[1])
-
-
-def _draw_text(painter, primitive):
-    path = _text_path(primitive)
-    if primitive.outlined:
-        outline = _outline_color(np.array(primitive.fill[:3]) / 255.0)
-        pen = QtGui.QPen(_color(outline), 2 * max(1, round(0.06 * primitive.font_size)))
-        pen.setJoinStyle(QtCore.Qt.PenJoinStyle.RoundJoin)
-        pen.setCapStyle(QtCore.Qt.PenCapStyle.RoundCap)
-        painter.setPen(pen)
-        painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-        painter.drawPath(path)
-    painter.setPen(QtCore.Qt.PenStyle.NoPen)
-    painter.setBrush(_color(primitive.fill))
-    painter.drawPath(path)
-
-
-def export_composition_pdf(description, dpi, filename):
+def export_composition_pdf(description, dpi, filename, *, crop=None, page_size=None):
     """Write native raster panels with vector annotations to a PDF page."""
-    width, height = description.size
+    region = QtCore.QRectF(*(crop or (0, 0, *description.size)))
+    width, height = page_size or (region.width(), region.height())
     writer = QtGui.QPdfWriter(str(Path(filename)))
     writer.setResolution(round(dpi))
     page_size = QtGui.QPageSize(
@@ -102,23 +45,44 @@ def export_composition_pdf(description, dpi, filename):
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QtGui.QPainter.RenderHint.TextAntialiasing)
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
-        painter.setWindow(0, 0, width, height)
-        painter.fillRect(QtCore.QRectF(0, 0, width, height), _color(description.background))
-
-        for primitive in description.primitives:
-            if isinstance(primitive, RasterPrimitive):
-                painter.drawImage(QtCore.QRectF(*primitive.rect), _qimage(primitive.array))
-            elif isinstance(primitive, RectanglePrimitive):
-                _draw_rectangle(painter, primitive)
-            elif isinstance(primitive, LinePrimitive):
-                start, end = primitive.xy
-                pen = QtGui.QPen(_color(primitive.fill), primitive.width)
-                painter.setPen(pen)
-                painter.setBrush(QtCore.Qt.BrushStyle.NoBrush)
-                painter.drawLine(QtCore.QPointF(*start), QtCore.QPointF(*end))
-            elif isinstance(primitive, TextPrimitive):
-                _draw_text(painter, primitive)
-            else:
-                raise TypeError(f"Unsupported PDF primitive: {type(primitive)!r}")
+        painter.setWindow(0, 0, round(width), round(height))
+        scale = min(width / region.width(), height / region.height())
+        painter.translate(
+            (width - scale * region.width()) / 2, (height - scale * region.height()) / 2
+        )
+        painter.scale(scale, scale)
+        painter.translate(-region.topLeft())
+        painter.setClipRect(region)
+        paint_composition(painter, description, region)
     finally:
         painter.end()
+
+
+def paint_composition(painter, description, region=None):
+    """Keep the original panel rasters and vector annotations separate."""
+    width, height = description.size
+    painter.fillRect(QtCore.QRectF(0, 0, width, height), QtGui.QColor(*description.background))
+    for primitive in description.primitives:
+        if isinstance(primitive, RasterPrimitive):
+            target = QtCore.QRectF(*primitive.rect)
+            array = primitive.array
+            if region is not None and not region.contains(target):
+                visible = target.intersected(region)
+                if visible.isEmpty():
+                    continue
+                # Retain edge pixels in full, even on a magnified merged panel.
+                sx = target.width() / array.shape[1]
+                sy = target.height() / array.shape[0]
+                local = visible.translated(-target.topLeft())
+                x, y = math.floor(local.left() / sx), math.floor(local.top() / sy)
+                right, bottom = math.ceil(local.right() / sx), math.ceil(local.bottom() / sy)
+                array = array[y:bottom, x:right]
+                target = QtCore.QRectF(
+                    target.x() + x * sx,
+                    target.y() + y * sy,
+                    array.shape[1] * sx,
+                    array.shape[0] * sy,
+                )
+            painter.drawImage(target, _qimage(array))
+        else:
+            paint_annotation(painter, primitive)

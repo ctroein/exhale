@@ -23,7 +23,7 @@ class UiCompilerTests(unittest.TestCase):
             for name in (
                 "main_window",
                 "image_settings_dialog",
-                "analysis_settings_dialog",
+                "scale_bar_controls",
                 "matrix_export_dialog",
                 "settings_dialog",
             ):

@@ -6,7 +6,8 @@ import logging
 import os
 import sys
 import threading
-from copy import copy, deepcopy
+from copy import deepcopy
+from pathlib import Path
 
 import numpy as np
 from qtpy import QtCore
@@ -182,6 +183,13 @@ class AnalysisWorker(AnalysisTask):
         from .segmentation_backends import run_segmentation
 
         model = model_for_method(self.method_id)
+        if (
+            self.method_id == "cellpose3"
+            and self.model_path is not None
+            and not Path(self.model_path).is_file()
+        ):
+            self.model_error = f"The selected checkpoint is unavailable: {self.model_path}"
+            raise ModelDownloadError(self.model_error)
         if model is not None and self.model_path is None:
             try:
                 if self.model_directory is None:
@@ -205,60 +213,3 @@ class AnalysisWorker(AnalysisTask):
             model_path=self.model_path,
             callback=self.report,
         )
-
-
-class ClusteringWorker(AnalysisTask):
-    """Run the existing element clustering independently of segmentation backends."""
-
-    def __init__(
-        self,
-        nuclei_es,
-        tissue_es,
-        element_settings,
-        sample_name,
-        previous_sample=None,
-        retained_elements=(),
-        **process_args,
-    ):
-        super().__init__()
-        self.nuclei_es = nuclei_es
-        self.tissue_es = tissue_es
-        self.element_settings = element_settings
-        self.sample_name = sample_name
-        self.previous_sample = previous_sample
-        self.retained_elements = retained_elements
-        self.process_args = process_args
-
-    def xrf_analysis(self):
-        """Execute the clustering job for non-Qt callers."""
-        return self.execute()
-
-    def compute(self):
-        from ..xrf_refcopy.xrf_element_channel import ElementChannel
-        from ..xrf_refcopy.xrf_other_channel import NucleiChannel, TissueChannel
-        from ..xrf_refcopy.xrf_sample_class import XRFSample
-
-        sample = (
-            copy(self.previous_sample)
-            if self.previous_sample is not None
-            else XRFSample(self.sample_name)
-        )
-        sample.name = self.sample_name
-        if self.previous_sample is None:
-            sample.nuclei = None if self.nuclei_es is None else NucleiChannel(self.nuclei_es.data)
-            sample.tissue = None if self.tissue_es is None else TissueChannel(self.tissue_es.data)
-        sample.elements = {}
-        for index, settings in enumerate(self.element_settings):
-            previous = self.retained_elements[index] if self.retained_elements else None
-            channel = (
-                copy(previous)
-                if previous is not None
-                else ElementChannel(settings.name, settings.data)
-            )
-            channel.name = settings.name
-            sample.elements[settings.name] = channel
-        sample.cluster_elements(callback=self.report, **self.process_args)
-        if sample.is_segmented and sample.is_clustered and sample.elements:
-            self.report("Combining region measurements")
-            sample.combine(callback=self.report)
-        return sample

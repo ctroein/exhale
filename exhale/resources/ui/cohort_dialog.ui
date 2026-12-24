@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>CohortDialog</class>
+ <widget class="QDialog" name="CohortDialog">
+  <property name="windowTitle"><string>Cohort analysis</string></property>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>880</width><height>530</height></rect></property>
+  <layout class="QVBoxLayout" name="cohortLayout">
+   <item>
+    <widget class="QSplitter" name="cohortSplitter">
+     <property name="orientation"><enum>Qt::Horizontal</enum></property>
+     <property name="childrenCollapsible"><bool>false</bool></property>
+     <widget class="QWidget" name="cohortControls">
+      <layout class="QVBoxLayout" name="cohortControlsLayout">
+       <item><widget class="QLabel" name="cohortGroupLabel"><property name="text"><string>Sample groups</string></property></widget></item>
+       <item><widget class="QTableWidget" name="cohortGroups">
+        <column><property name="text"><string>Sample</string></property></column>
+        <column><property name="text"><string>Group</string></property></column>
+       </widget></item>
+       <item><widget class="QPushButton" name="cohortSaveGroups"><property name="text"><string>Save groups</string></property></widget></item>
+       <item>
+        <widget class="QGroupBox" name="cohortMantelBox">
+         <property name="title"><string>Mantel test</string></property>
+         <layout class="QFormLayout" name="cohortMantelLayout">
+          <item row="0" column="0"><widget class="QLabel" name="cohortFirstLabel"><property name="text"><string>First sample</string></property></widget></item>
+          <item row="0" column="1"><widget class="QComboBox" name="cohortFirst" /></item>
+          <item row="1" column="0"><widget class="QLabel" name="cohortSecondLabel"><property name="text"><string>Second sample</string></property></widget></item>
+          <item row="1" column="1"><widget class="QComboBox" name="cohortSecond" /></item>
+          <item row="2" column="1"><widget class="QPushButton" name="cohortMantel"><property name="text"><string>Run test</string></property></widget></item>
+         </layout>
+        </widget>
+       </item>
+      </layout>
+     </widget>
+     <widget class="QWidget" name="cohortOutput">
+      <layout class="QVBoxLayout" name="cohortOutputLayout">
+       <item>
+        <layout class="QHBoxLayout" name="cohortAnalysisButtons">
+         <item><widget class="QPushButton" name="cohortSummary"><property name="text"><string>Summarize pairs</string></property></widget></item>
+         <item><widget class="QPushButton" name="cohortCompare"><property name="text"><string>Compare groups</string></property></widget></item>
+        </layout>
+       </item>
+       <item><widget class="ResultTableView" name="cohortTable" /></item>
+       <item><widget class="QLabel" name="cohortStatus"><property name="wordWrap"><bool>true</bool></property></widget></item>
+       <item><widget class="QPushButton" name="cohortExport"><property name="text"><string>Export CSV…</string></property></widget></item>
+      </layout>
+     </widget>
+    </widget>
+   </item>
+   <item><widget class="QDialogButtonBox" name="cohortButtons"><property name="standardButtons"><set>QDialogButtonBox::Close</set></property></widget></item>
+  </layout>
+ </widget>
+ <customwidgets><customwidget><class>ResultTableView</class><extends>QTableView</extends><header>exhale.widgets</header></customwidget></customwidgets>
+ <resources />
+ <connections />
+</ui>

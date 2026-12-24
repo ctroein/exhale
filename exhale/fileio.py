@@ -19,6 +19,18 @@ def create_staging_file(parent: Path, *, prefix: str, suffix: str = ".tmp") -> P
 
 
 @contextmanager
+def publish_file(target: Path, *, prefix: str):
+    """Reserve a writable sibling and replace the target after a successful write."""
+    target = Path(target)
+    staging = create_staging_file(target.parent, prefix=prefix)
+    try:
+        yield staging
+        staging.replace(target)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+@contextmanager
 def staging_directory(parent: Path, *, prefix: str):
     """Stage output with normal directory permissions and remove unpublished data."""
     while True:

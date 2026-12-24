@@ -24,6 +24,11 @@ Qt is accessed through `qtpy`. Layouts are authored in Qt Designer `.ui`
 files. The corresponding `*_ui.py` modules are generated build products and
 contain no application policy.
 
+`EditController` routes main-window Edit actions by focus. Native editors keep
+their own key handling. Result tables share `ResultTableView` so selection
+copying also works in dialogs. Matrix copying uses the same whole-table
+operation as the plot's copy button.
+
 `AppearanceManager` owns application color-scheme selection and palette changes.
 On Windows with Qt 6.8+, the native scheme override and matching platform palette
 are applied together, including native controls and accent colors. Older Qt uses
@@ -141,6 +146,12 @@ semantic identity.
 All channels in one sample must have compatible shapes. `ProjectData` performs
 that validation when an asset is added or replaced and prevents duplicate
 channel keys within a sample.
+
+Samples can also own categorical region annotations. Import accepts a
+single-page non-negative integer TIFF that matches the sample's pixel grid.
+The source manager publishes an immutable project TIFF identified by annotation
+ID. The manifest stores that ID and the display name. Label zero is unannotated.
+Annotations remain separate from selectable element maps and segmentation masks.
 
 `SourceManager` is the application boundary around those model operations. It
 opens and closes file handles, coordinates source removal or relocation, and
@@ -301,6 +312,28 @@ Publication is atomic: failed reads/writes leave no partial dataset, and existin
 exports are never overwritten. The export does not dirty the project or retain
 newly materialized source caches.
 
+Cellpose 3 fine-tuning reads the same pairs directly from one saved project.
+It preserves the starting checkpoint's diameter calibration and prepares training
+images and flow targets at that scale. The split assigns whole samples before
+cropping. Held-out inference compares the starting and trained checkpoints on
+the complete original-size maps. The report records split identities, training
+loss, both checkpoint hashes and per-sample Cellpose AP50, defined as
+TP / (TP + FP + FN) at IoU 0.5. If there are no held-out samples, the trainer
+still reloads the new checkpoint and runs inference to verify compatibility.
+
+Project → Train segmentation model opens the CPU Cellpose 3 trainer. The dialog
+previews the reviewed sample split and runs model acquisition and training in
+the background. Stop checks for cancellation between samples, batches and
+inference operations. Successful runs publish a checkpoint and report together
+under the project's `models/` directory.
+The base checkpoint chooser lists the distributed model and previous runs
+in the project, and accepts a local Cellpose 3 checkpoint. Training starts
+a fresh optimizer with the selected weights and saves under a new model name.
+The Cellpose 3 checkpoint in Segmentation options is a project choice used by
+single-sample and batch runs. Paths within the project are stored relative to
+the project directory. A missing selected file produces an error. Segmentation
+run provenance records the checkpoint hash.
+
 Pruning removes only live history entries. Sidecar files remain available to
 older saved-project and recovery JSON, including after a run is discarded.
 After successful publication, obsolete label files are removed only when neither
@@ -389,110 +422,73 @@ inference finishes editing first. Older working pixels are not archived; existin
 downstream references retain their own exact IDs and become outdated. Resolution
 of an unavailable old revision fails rather than substituting current pixels.
 
-The Element clusters tab precedes Segmentation and has one method selector for
-viewing, settings and Cluster sample/Batch/Stop controls. One sample selector
-and an element selector define the viewed map. Method options are embedded in a
-small stack; Cutoffs beside Relative cutoff opens the project-wide grid. It processes all effective enabled sample elements;
-there is no second element-inclusion checklist. `ClusteringBatchWorker` captures
-jobs and parameters, runs samples sequentially using raw intensities, saves each
-sample before publication, and continues after independent input failures. Stop
-keeps completed results. Sample and element viewing remain available during a
-batch, and completed jobs do not change the selected sample. A project generation
-guard rejects callbacks from cleared projects.
+The Element clusters tab has a method selector, a sample selector and an element
+selector. One minimum cluster size per method applies across the project.
+Cluster sample processes the selected sample; Batch processes all samples with
+enabled maps. Each result records its execution parameters. Existing clusters
+remain visible after settings change and are replaced on a successful run.
+Deleting a method clears its results and settings across the project after
+confirmation.
 
-`clusteringmethods` registers execution and options adapters for intensity
-partitioning, Cutoff + proximity and ToMATo. Results are indexed by sample and
-method; a rerun replaces only that pair. Sidecars live under
-`element-clusters/<method>/`. The method chooser controls the viewer and execution. Use for analysis
-explicitly assigns the current method to Cluster distances and segmentation
-clustering overlays; a checkmark identifies that method in the chooser. Downstream
-layers use element-only names and method-independent identities, preserving
-presentation when switching the downstream method. A missing result for that
-method supplies no layers or distances for the sample.
+Texture + hysteresis is the default. It intersects intensity hysteresis at the
+95th and 98th percentiles with relative-contrast texture above the 99th
+percentile. The texture calculation compares a Gaussian-smoothed map with its
+5-pixel median filter and divides the difference by a local 20-pixel median with
+a positive floor; intensity hysteresis itself uses unsmoothed values clipped at
+zero. Otsu and Triangle find a threshold on the finite raw intensities. Foreground
+components are labelled with 8-connectivity and filtered by pixel count. Texture
+seeds also use Tom's 4-connected minimum-size filter. Region measurements use the
+raw map. The sidecar stores the labels, measurements and computed thresholds.
 
-`ClusteringSettings` stores editable configuration independently of results:
-intensity-class bounds, per-method minimum sizes and manual cutoff multiples
-indexed by method, sample ID and element key. The cutoff grid stages edits
-until Apply. Inline cutoff edits debounce a single-map run and retain one
-pending request. Viewing an existing result with stale settings schedules an
-update. A busy cursor on the element chooser indicates pending work.
-Equivalent effective thresholds reuse clusters even when switching between
-automatic and manual cutoffs. Project runs for cutoff methods skip maps with matching
-execution settings. Deleting a method clears its results and restores its
-settings to defaults across all samples after confirmation; other methods retain
-their settings, including values inherited from older shared configuration.
-Each result retains an execution snapshot. Editing configuration marks a displayed
-result as needing recalculation by comparing that snapshot; existing output stays
-available until rerun. Batch captures a separate settings snapshot for every job,
-so sample-specific manual cutoffs survive batch completion and cancellation.
-"Remove result" drops only the displayed sample/method output and retains all
-configured options. Its sidecar becomes unreferenced and can be overwritten on a
-later run. Clustering inputs and results remain independent of segmentation.
+The batch worker reads maps and writes results one sample at a time. Within a
+sample, up to four CPU threads process independent maps, with results assembled
+in input order. Matching parameters and unchanged map references reuse previous
+results. A failure leaves the prior sample result intact and the batch continues.
+Stop cancels queued work after in-flight calculations reach a cancellation
+boundary and keeps samples already saved. A project generation guard rejects
+callbacks from cleared projects.
 
-The two abundance methods use finite raw abundances without smoothing or display
-transformations. A cutoff is the raw median plus its chosen multiple of s;
-3s is the fallback when Auto cannot estimate a multiple. Here s is the median absolute deviation of finite
-horizontal/vertical neighbor differences, divided by 0.6744897501960817 * sqrt(2).
-This describes local variation, including real structure; it is not a calibrated
-uncertainty or a significance test. Constant maps have s=0 and no pixels strictly
-above their automatic cutoff. Manual overrides are multiples of s, stored by
-sample ID and element key, and applied relative to that sample’s median and
-variation scale. Actual abundance cutoffs
-are saved in `intensity_thresholds`. Earlier saved absolute cutoffs retain their
-original parameter key for numerical reproduction.
-
-The options overview has samples as rows and enabled elements as columns. Each
-available cell selects Auto or an explicit manual cutoff. Checkbox labels and
-per-cell unit suffixes are implicit in the table heading; spinbox widths follow
-the configured range, precision and font, and stay stable during editing. "Restore all Auto cutoffs" clears project-wide manual overrides and
-restores cached estimates. Missing elements have
-disabled empty cells. Auto estimates cutoffs independently for each sample and
-element, including batch jobs. B is the finite abundance median. H is the
-highest finite mean in a near-square sliding window covering at least the minimum
-cluster size; window dimensions adapt to narrow maps. A window must contain at
-least that many finite pixels. The contrast cutoff is B + 0.10 × (H − B). Its
-equivalent multiple of s is bounded to 2–15, so the effective cutoff is
-B + clamp(0.10 × (H − B), 2 × s, 15 × s). A zero s or insufficient supported contrast uses
-the saved shared multiple as a fallback. Per-element manual overrides take
-precedence over Auto. Both the mode and overrides are captured in method options;
-actual abundance cutoffs remain in the sidecar. The read-only details panel
-provides copyable B, H, s, window size, unbounded estimate, bounds and effective cutoff.
-Preview estimates are computed on a QThread while the dialog is visible and
-published incrementally to the grid. Context tokens reject queued results from
-previous projects or minimum-size settings. Readers are stopped and joined when
-the dialog closes or the project changes. Execution always computes from that
-job’s raw map.
-
-Only above-cutoff pixels enter a graph linking observations at Euclidean distance
-at most 2 pixels by default. Intervening pixels are not added. Cutoff + proximity
-returns this graph's connected components. ToMATo gives GUDHI this same graph and
-unmodified abundances as manual weights; it uses no density estimator. Peaks
-with prominence below a configurable multiple of s (default 16) are merged.
-Both methods then discard groups with fewer than 10 retained pixels by default,
-without reassigning rejected pixels. A fixed 3s cutoff with these spatial and prominence settings reproduces the
-33–36 sample prototype: Ca_K/Cl_K/Cu_K give 201/440/14 proximity groups and 275/440/14 ToMATo groups.
-
-One cluster ID can cover disconnected pixels in the image. Measurements use
-these IDs directly: area counts only assigned pixels and the centroid covers
-all assigned pixels. Connected-component relabelling on the pixel grid would
-destroy this result. Non-finite pixels remain background. Cancellation is
-checked during graph construction and around native grouping calls; a native
-call may finish before Stop takes effect. GUDHI is a lightweight base dependency
-with no trained models or runtime downloads. Imports remain lazy for saved-data
-viewing. HDBSCAN is retired from the method chooser; old results keep their
-identity and sidecars, while its saved next-run selection becomes Cutoff + proximity.
+The Clustering panel exposes project-wide settings for the selected method.
+Texture and hysteresis uses low, high, and texture percentiles with a
+smoothing sigma for the texture calculation. Otsu and Triangle use a
+configurable histogram bin count. Each method retains its minimum cluster size.
+Results are indexed by sample and method and stored under
+`element-clusters/<method>/`. The checkmark button assigns the method used for
+analysis across all samples. The first successful result selects its method.
+The chooser keeps that checkmark until the user selects another method or
+the method loses its last result. In the latter case the first method in
+chooser order with results takes over. With no results the checkmark clears.
+Loading an older project keeps settings and results for supported methods. Saving the project writes
+only the current records and removes recognized retired sidecars from the
+project's clustering directory. Cleanup checks Exhale's HDF5 metadata.
+Clustering inputs and results are independent of segmentation.
 
 The lightweight clustering viewer uses the common Napari integration with only
 the selected map and cluster overlays. It previews transformed maps before a run,
 preserves pan/zoom while switching elements, and stores per-element visibility,
 cluster palette/mode and opacity. The same `LayerColorEditor` supplies color
-controls here and in the full segmentation layer list. `ClusteringWorker` remains
-available for direct numerical callers; GUI execution uses the batch worker.
+controls here and in the full segmentation layer list.
+
+The morphology inspector measures saved labels from the sample and method
+displayed in Clustering. A background worker derives area, eccentricity,
+solidity and finite mean abundance from each labelled cluster. These tables
+are cached for the lifetime of the result in the current project. Selecting a
+cluster in the table locates its bounding box on the map. CSV export includes
+the sample, method, parameters and original element references.
+The same table reports the fractions of each cluster's pixels in nuclei,
+perinuclear rings and extracellular space. It uses the reviewed segmentation
+and the ring width from Region measurements. The cache and CSV retain the
+exact segmentation revision and ring width. Fractions are blank when the
+reviewed labels are absent, empty, or on a grid incompatible with the clusters.
+
 `SegmentationViewer` accepts the result and referenced source map directly,
 reusing the common Napari layer controls and fixed-layer pool. It displays the
 postprocessed instance-label pixels and keeps computed labels read-only. It can
 also show the selected input before any result exists. Optional reference layers
 use the sample's element-map transformations and never become inference inputs.
+One Add layer menu offers element maps, comparison masks, cluster overlays and
+sample annotations. Annotations use categorical labels and the common layer
+list for presentation.
 Saved labels remain viewable when the source map is unavailable; mismatched map
 shapes are not overlaid. Its click/hover inspection reads the displayed labels,
 independently of tissue or cluster tables. Layer identities preserve per-sample,
@@ -531,16 +527,163 @@ The Segmentation tab has one input-map selector. Its method options expose only
 Cellpose's minimum area, flow threshold and cell-probability threshold. StarDist
 currently has no exposed inference options; clipping remains internal to each
 method. Mask export beside the mask chooser writes the original or edited uint32
-instance-label array as TIFF, before reversible post-processing;
-Save current view exports the rendered viewer separately.
+instance-label array as TIFF before reversible post-processing.
 
-Element correlations use the effective selected channels of one sample and
-their untransformed source arrays. Between-sample similarities use only channel
-keys selected and available in every included sample, so every fingerprint has
-the same ordered features. Cluster-distance matrices use the centroids retained
+Element clusters and Segmentation export the current view through the shared
+publication dialog. The image bounds intersect the visible canvas in source
+coordinates, including partially visible edge pixels. Napari renders this
+rectangle at native resolution, temporarily padding to a canvas size that
+is integral in logical and physical pixels. The renderer restores the camera
+even on failure. PDF and SVG embed this raster and draw the scale bar and
+label as vector paths. PNG uses the requested page size and DPI. Automatic
+size starts at one output pixel per source pixel and grows if the scale bar
+needs more space. A fixed page preserves the image aspect ratio.
+
+Standalone element maps and the two Napari views share project settings for
+dimensions, DPI, export typography, scale-bar position and colours. Each plot
+type remembers its own scale-bar visibility. Live overlays use the UI font.
+Element maps exports the visible normalized pixels.
+
+Each composition stores its own presentation and a source rectangle in sample
+pixels. Zooming and panning change this rectangle for all panels together.
+Fit restores the full sample. Project defaults copy presentation only.
+Labels and scale bar uses preview pixels, while the export dialog uses points.
+Both edit the same font size relative to the drawn figure width, excluding any
+page margins.
+
+The publication dialog passes composition exports to ImageComposer. Pillow
+uses nearest-neighbour resizing for explicit output dimensions. The scale bar
+uses the framed sample width and stays in the selected corner of the merged
+panel. PDF and SVG keep native raster panels and vector annotations. Element
+maps also offers TIFF and JPEG alongside PNG.
+
+Element correlations use a sample's selected channels. Pearson and Spearman
+omit non-finite pixels pairwise, and Spearman uses average ranks for ties.
+Split shows Pearson above the diagonal, Spearman below, and a blank diagonal.
+Both can compare raw intensities or binary masks from the clustering method
+selected for analysis. Pearson and Spearman coincide on binary inputs.
+The region can be the full map, the union of the selected elements' clusters,
+or the post-processed nuclei of the mask marked as reviewed. The result retains
+the exact segmentation reference. Required missing masks and empty regions
+clear the result and explain what is missing.
+
+Manders is directed. Each entry is the sum of the row element's positive
+abundance inside the column element's clusters divided by its total positive
+abundance in the region. Use pixels where both maps are finite. A zero
+denominator gives an undefined result. The diagonal is each element's fraction
+inside its own clusters. The display and export use a 0–1 scale.
+Rank, region-restricted, and mask-based calculations run in a cancellable
+worker. The project saves the matrix method and region.
+
+Element scatter saves its own region selection. Opening a pair from a matrix
+copies the matrix region. Both views use the same reviewed nuclei or union
+of clusters across selected available elements. The scatter plot, trend,
+statistics and export use the same finite pairs inside that region.
+
+For the full map, Element scatter offers a one-sided Pearson block-shuffle test of positive
+association on the selected pair of full intensity maps. It starts the square
+grid at the top left, discards unfilled edge blocks and blocks containing
+non-finite pixels in either map, and requires at least four eligible blocks.
+The observed and randomized coefficients use the same pixels. The null
+permutes whole blocks of the second map 199 times with seed 0. The p-value is
+one plus the number of shuffled coefficients at least as large as observed,
+divided by 200. This null assumes exchangeable block positions. The user
+chooses the block width. The test runs in a cancellable worker.
+
+Between-sample similarities use Pearson matrices and only channel keys selected
+and available in every included sample, so every fingerprint has the same
+ordered features. Cohort analysis opens from a completed Sample similarities
+matrix and uses those same fingerprints. It summarizes each pair of elements
+across the selected samples. Group assignments are editable and are saved
+by sample ID when the user saves groups, independently of sample names.
+The group comparison uses a two-sided Mann–Whitney U test per element pair
+and applies Benjamini–Hochberg adjustment across pairs with valid tests.
+Each sample contributes one observation. Unassigned samples are omitted
+from the comparison, and each group needs two finite observations per pair.
+Group means and their difference are descriptive estimates.
+
+The Mantel test compares two samples with complete finite fingerprints.
+The null permutes element labels on both axes of one Pearson matrix together,
+keeping the other matrix fixed. Results are two-sided and use every permutation
+through six elements, or 999 random permutations at seed 0 above that size.
+The test assumes exchangeable element labels. Exported cohort tables include
+the contributing sample IDs, element keys and group assignments where applicable.
+
+Cluster-distance matrices use the centroids retained
 in a sample's segmentation result and the project's XRF resolution to calculate
 directed mean nearest-neighbour distances in physical units. These derived
 matrices are disposable session state and are not part of the saved project.
+Centroid coincidence uses the same directed nearest-centroid search. It reports
+the percentage of row-element clusters with at least one column-element centroid
+at or within the chosen radius in image pixels. The diagonal and pairs without
+centroids are blank. This mode uses a fixed 0–100% colour scale.
+
+Element PCA runs on first activation and after input changes. Changes while
+the tab is hidden wait until activation. Edits during calculation invalidate
+the old result and queue only the latest inputs.
+
+Element PCA uses the selected sample's element maps or binary masks from the
+clustering method selected for analysis. The background worker fits all
+components by singular value decomposition. It fits only pixels finite in
+every selected map, and leaves the other pixels empty on the score maps.
+The default keeps the origin at zero and divides each map by its standard
+deviation over the fitted pixels. Centering at the mean and scaling can be
+chosen independently. Constant maps use a scale of one. Numerical zero
+components are retained and have zero scores on the fitted pixels.
+
+The scree plot shows the fraction of variance for centered data and the fraction
+of squared signal about zero for uncentered data. Its logarithmic view omits
+zero values while keeping the component numbers. The loadings table gives the
+coefficients of the scaled element maps. Component maps report Moran's I
+from horizontal and vertical neighbours, omitting pairs containing missing
+pixels. The CSV includes all loadings, the preprocessing coefficients and input
+identities. The component TIFF preserves the signed scores, including missing
+values, and records the relevant preprocessing and loadings. The camera button
+exports the full component map from its scores, independent of screen zoom.
+PDF and SVG embed the native raster with vector labels and colour scale.
+PNG uses the requested DPI. With both dimensions automatic, one source pixel
+maps to one output pixel unless the scale needs more space. A single fixed
+dimension determines the other. Two fixed dimensions centre the undistorted
+figure on the requested page. PCA has its own project plot settings and shares
+publication typography and output writers with matrices.
+
+The map uses the same bounded image view as Element maps and shares
+right-hand colour scale label placement with the matrix plots.
+
+Scree and element scatter exports use the same publication typography and
+file formats. Each has separate project dimensions and DPI. Automatic sizing
+starts at 100 mm wide and a 3:2 aspect ratio, expanding to fit the axis labels.
+The scree export follows the log scale checkbox. Element scatter exports use
+all finite pixel pairs or the
+same smoothed log-density grid and levels as the viewer. Density figures use
+the light-theme grayscale with an optional left or right scale. PDF and SVG
+keep marks and axes as vectors and embed only the density raster.
+
+Region measurements use the selected sample's reviewed segmentation with its
+accepted post-processing settings. The result carries the exact segmentation
+reference. A perinuclear ring assigns pixels outside the nuclei to the nearest
+nucleus within the selected width. Rings stop at the edge of the map and never
+overlap. Set the width to zero to measure only nuclei. The table shows area,
+finite pixel count and mean element abundance for each nucleus or ring.
+Optional cluster measurements use the clustering method selected for analysis.
+They count distinct cluster IDs that share pixels with each region and count
+only the overlapping pixels. Cluster mean abundance averages the finite
+overlapping pixel values. It is undefined when none are finite. One cluster
+can contribute to several regions.
+
+An optional imported annotation or exact saved segmentation revision assigns
+the largest overlapping positive annotation label to each nucleus and its ring.
+Tied labels are left unassigned. The overlap fraction is the largest overlap
+divided by the nucleus area, including unannotated pixels. CSV export includes
+the annotation identity and, for saved masks, the exact segmentation reference.
+
+Region measurements start automatically when the tab is active. Input changes
+clear obsolete results and interrupt the worker. Only the latest request runs
+when the worker finishes and the tab is visible.
+The project stores measurement options. CSV includes sample and source identities,
+the exact segmentation revision and post-processing, ring width, abundance
+units, and clustering method and parameters when used.
+
 Cluster-distance null simulations use independent centroid sets per element
 within the union of existing segmentation cluster masks. A cancellable Qt worker
 operates on private array snapshots. Its complete matrix is cached in pixels,
@@ -553,7 +696,14 @@ a fixed 0–100% scale, and no secondary SD.
 Element density views use regular bins spanning all paired finite values and
 retain source values as plot coordinates. Bin counts are divided by their
 value-space areas and interpolated in value space. The user can set the bin
-count or instead show a bounded-size ordinary scatter plot.
+count or instead show an ordinary scatter plot. A single-worker queue handles
+map reads, statistics, density preparation and viewport rasterization. New
+requests replace pending work and the controller ignores superseded results.
+The point layer accumulates translucent markers for all visible finite pairs.
+Zoom and pan reuse the paired arrays. The optional line fits Y on X by ordinary
+least squares with an intercept, using the full finite pairs in both modes.
+The legend uses the less populated right corner. Exports retain the line,
+legend and full data extent regardless of zoom.
 Matrix plots share a renderer-independent specification between their
 interactive view and a publication renderer for PDF, PNG, and SVG. Text
 measurement, cell-size, label-extent, and colour-bar spacing rules are

@@ -57,7 +57,7 @@
          <widget class="QWidget" name="samplesPane"><layout class="QVBoxLayout" name="samplesLayout" stretch="0,1,0">
           <item><layout class="QHBoxLayout" name="samplesHeaderLayout"><item><widget class="QLabel" name="samplesLabel"><property name="text"><string>Samples and files</string></property></widget></item><item><spacer name="samplesHeaderSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item><item><widget class="QPushButton" name="sortSamples"><property name="text"><string>Sort A–Z</string></property></widget></item></layout></item>
           <item><widget class="SampleTreeWidget" name="sampleTree"><property name="rootIsDecorated"><bool>true</bool></property><property name="headerHidden"><bool>false</bool></property><column><property name="text"><string>Name</string></property></column><column><property name="text"><string>Size</string></property></column><column><property name="text"><string>Element maps</string></property></column></widget></item>
-          <item><layout class="QHBoxLayout" name="sampleButtonsLayout"><item><widget class="QToolButton" name="addProjectFilesButton"><property name="text"><string>Add sample(s)…</string></property><property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property></widget></item><item><widget class="QPushButton" name="addSampleFilesButton"><property name="text"><string>Add files to sample…</string></property></widget></item><item><spacer name="sampleButtonsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item><item><widget class="QPushButton" name="removeButton"><property name="text"><string>Remove selected item</string></property></widget></item></layout></item>
+          <item><layout class="QHBoxLayout" name="sampleButtonsLayout"><item><widget class="QToolButton" name="addProjectFilesButton"><property name="text"><string>Add sample(s)…</string></property><property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property></widget></item><item><widget class="QPushButton" name="addSampleFilesButton"><property name="text"><string>Add files to sample…</string></property></widget></item><item><spacer name="sampleButtonsSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item><item><widget class="QPushButton" name="removeButton"><property name="text"><string>Remove selected</string></property></widget></item></layout></item>
          </layout></widget>
          <widget class="QWidget" name="channelsPane"><layout class="QVBoxLayout" name="channelsLayout" stretch="0,1">
           <item><layout class="QHBoxLayout" name="channelsHeaderLayout"><item><widget class="QLabel" name="channelsLabel"><property name="text"><string>Project elements</string></property></widget></item><item><spacer name="channelsHeaderSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeType"><enum>QSizePolicy::Expanding</enum></property><property name="sizeHint" stdset="0"><size><width>20</width><height>20</height></size></property></spacer></item><item><widget class="QToolButton" name="projectElementsHelp"><property name="text"><string>Help</string></property></widget></item><item><widget class="QToolButton" name="refreshChannelsButton"/></item></layout></item>
@@ -91,7 +91,7 @@
            </layout>
           </widget>
           <widget class="QWidget" name="layoutWidget_2">
-           <layout class="QVBoxLayout" name="verticalLayout" stretch="0,2,0,0,1,0">
+           <layout class="QVBoxLayout" name="verticalLayout" stretch="0,0,2,0,0,1,0">
             <item>
              <layout class="QHBoxLayout" name="horizontalLayout_7">
               <item>
@@ -118,6 +118,11 @@
              </layout>
             </item>
             <item>
+             <widget class="QCheckBox" name="showImagesFromAllSamples">
+              <property name="text"><string>Show images from all samples</string></property>
+             </widget>
+            </item>
+            <item>
              <widget class="ImageListWidget" name="imageList"/>
             </item>
             <item>
@@ -142,6 +147,15 @@
               <item row="0" column="1">
                <widget class="QComboBox" name="composeLayoutCB"/>
               </item>
+              <item row="2" column="0"><widget class="QLabel" name="composePanelsLabel">
+               <property name="text"><string>Panels</string></property>
+               <property name="buddy"><cstring>composePanels</cstring></property>
+              </widget></item>
+              <item row="2" column="1"><widget class="QComboBox" name="composePanels">
+               <item><property name="text"><string>Colored borders</string></property></item>
+               <item><property name="text"><string>Channel colors</string></property></item>
+               <item><property name="text"><string>Grayscale</string></property></item>
+              </widget></item>
              </layout>
             </item>
             <item>
@@ -161,22 +175,11 @@
              </spacer>
             </item>
             <item>
-             <layout class="QHBoxLayout" name="horizontalLayout_5">
-              <item>
-               <widget class="QPushButton" name="composeSettings">
-                <property name="text">
-                 <string>More settings</string>
-                </property>
-               </widget>
-              </item>
-              <item>
-               <widget class="QPushButton" name="composeSave">
-                <property name="text">
-                 <string>Export image</string>
-                </property>
-               </widget>
-              </item>
-             </layout>
+             <widget class="QPushButton" name="composeSettings">
+              <property name="text">
+               <string>Project defaults</string>
+              </property>
+             </widget>
             </item>
            </layout>
           </widget>
@@ -353,8 +356,8 @@
      <widget class="QComboBox" name="clusteringMethodCombo" />
     </item>
     <item>
-     <widget class="QPushButton" name="clusteringUseForAnalysis">
-      <property name="text">
+     <widget class="IconToolButton" name="clusteringUseForAnalysis">
+      <property name="accessibleName">
        <string>Use for analysis</string>
       </property>
      </widget>
@@ -379,170 +382,54 @@
    </layout>
   </item>
   <item>
-   <layout class="QHBoxLayout" name="clusteringElementLayout" stretch="1,3">
+   <layout class="QHBoxLayout" name="clusteringMinimumLayout">
     <item>
-     <widget class="QLabel" name="clusteringElementLabel">
+     <widget class="QLabel" name="clusteringMinimumLabel">
       <property name="text">
-       <string>Element</string>
+       <string>Minimum cluster size</string>
       </property>
      </widget>
     </item>
     <item>
-     <widget class="QComboBox" name="clusteringElementCombo" />
+     <widget class="QSpinBox" name="clusteringMinimum">
+      <property name="minimum">
+       <number>1</number>
+      </property>
+      <property name="maximum">
+       <number>100000000</number>
+      </property>
+      <property name="suffix">
+       <string> px</string>
+      </property>
+     </widget>
     </item>
    </layout>
   </item>
   <item>
-   <widget class="QStackedWidget" name="clusteringOptionsStack">
-    <property name="sizePolicy">
-     <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-      <horstretch>0</horstretch>
-      <verstretch>0</verstretch>
-     </sizepolicy>
-    </property>
-    <widget class="QWidget" name="clusteringIntensityOptions">
-     <layout class="QHBoxLayout" name="clusteringIntensityLayout">
-      <property name="leftMargin">
-       <number>0</number>
-      </property>
-      <property name="topMargin">
-       <number>0</number>
-      </property>
-      <property name="rightMargin">
-       <number>0</number>
-      </property>
-      <property name="bottomMargin">
-       <number>0</number>
-      </property>
-      <item>
-       <widget class="QLabel" name="clusteringClassesLabel">
-        <property name="text">
-         <string>Intensity classes</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QSpinBox" name="clusterMinK">
-        <property name="minimum">
-         <number>1</number>
-        </property>
-        <property name="value">
-         <number>3</number>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QLabel" name="clusteringClassesTo">
-        <property name="sizePolicy">
-         <sizepolicy hsizetype="Fixed" vsizetype="Preferred">
-          <horstretch>0</horstretch>
-          <verstretch>0</verstretch>
-         </sizepolicy>
-        </property>
-        <property name="text">
-         <string>to</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QSpinBox" name="clusterMaxK">
-        <property name="minimum">
-         <number>1</number>
-        </property>
-        <property name="maximum">
-         <number>999</number>
-        </property>
-        <property name="value">
-         <number>10</number>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
-    <widget class="QWidget" name="clusteringAbundanceOptions">
-     <layout class="QHBoxLayout" name="clusteringMinimumLayout">
-      <property name="leftMargin">
-       <number>0</number>
-      </property>
-      <property name="topMargin">
-       <number>0</number>
-      </property>
-      <property name="rightMargin">
-       <number>0</number>
-      </property>
-      <property name="bottomMargin">
-       <number>0</number>
-      </property>
-      <item>
-       <widget class="QLabel" name="clusteringMinimumLabel">
-        <property name="text">
-         <string>Minimum cluster size</string>
-        </property>
-       </widget>
-      </item>
-      <item>
-       <widget class="QSpinBox" name="clusteringMinimum">
-        <property name="minimum">
-         <number>2</number>
-        </property>
-        <property name="maximum">
-         <number>100000000</number>
-        </property>
-        <property name="suffix">
-         <string> px</string>
-        </property>
-       </widget>
-      </item>
-     </layout>
-    </widget>
+   <widget class="QWidget" name="clusteringTextureOptions">
+    <layout class="QGridLayout" name="clusteringTextureLayout">
+     <property name="leftMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+    <item row="0" column="0"><widget class="QLabel" name="clusteringLowPercentileLabel"><property name="text"><string>Low percentile</string></property></widget></item>
+    <item row="0" column="1"><widget class="QDoubleSpinBox" name="clusteringLowPercentile"><property name="decimals"><number>1</number></property><property name="maximum"><double>100</double></property><property name="singleStep"><double>0.1</double></property></widget></item>
+    <item row="1" column="0"><widget class="QLabel" name="clusteringHighPercentileLabel"><property name="text"><string>High percentile</string></property></widget></item>
+    <item row="1" column="1"><widget class="QDoubleSpinBox" name="clusteringHighPercentile"><property name="decimals"><number>1</number></property><property name="maximum"><double>100</double></property><property name="singleStep"><double>0.1</double></property></widget></item>
+    <item row="2" column="0"><widget class="QLabel" name="clusteringTexturePercentileLabel"><property name="text"><string>Texture percentile</string></property></widget></item>
+    <item row="2" column="1"><widget class="QDoubleSpinBox" name="clusteringTexturePercentile"><property name="decimals"><number>1</number></property><property name="maximum"><double>100</double></property><property name="singleStep"><double>0.1</double></property></widget></item>
+    <item row="3" column="0"><widget class="QLabel" name="clusteringTextureSigmaLabel"><property name="text"><string>Texture smoothing</string></property></widget></item>
+    <item row="3" column="1"><widget class="QDoubleSpinBox" name="clusteringTextureSigma"><property name="decimals"><number>1</number></property><property name="maximum"><double>10</double></property><property name="singleStep"><double>0.1</double></property><property name="suffix"><string> px</string></property></widget></item>
+    </layout>
    </widget>
   </item>
   <item>
-   <layout class="QHBoxLayout" name="clusteringCutoffLayout">
-    <item>
-     <widget class="QLabel" name="clusteringCutoffLabel">
-      <property name="text">
-       <string>Relative cutoff</string>
-      </property>
-     </widget>
-    </item>
-    <item>
-     <widget class="QDoubleSpinBox" name="clusteringCutoff">
-      <property name="decimals">
-       <number>2</number>
-      </property>
-      <property name="minimum">
-       <double>-0.01</double>
-      </property>
-      <property name="specialValueText">
-       <string>—</string>
-      </property>
-      <property name="maximum">
-       <double>1000</double>
-      </property>
-      <property name="singleStep">
-       <double>0.5</double>
-      </property>
-      <property name="keyboardTracking">
-       <bool>false</bool>
-      </property>
-     </widget>
-    </item>
-    <item>
-     <widget class="QCheckBox" name="clusteringAuto">
-      <property name="text">
-       <string>Auto</string>
-      </property>
-     </widget>
-    </item>
-    <item>
-     <widget class="QPushButton" name="clusteringOptions">
-      <property name="text">
-       <string>Cutoffs…</string>
-      </property>
-     </widget>
-    </item>
-   </layout>
+   <widget class="QWidget" name="clusteringHistogramOptions">
+    <layout class="QHBoxLayout" name="clusteringHistogramLayout">
+     <property name="leftMargin"><number>0</number></property><property name="rightMargin"><number>0</number></property>
+     <property name="topMargin"><number>0</number></property><property name="bottomMargin"><number>0</number></property>
+     <item><widget class="QLabel" name="clusteringHistogramBinsLabel"><property name="text"><string>Histogram bins</string></property></widget></item>
+     <item><widget class="QSpinBox" name="clusteringHistogramBins"><property name="minimum"><number>2</number></property><property name="maximum"><number>4096</number></property></widget></item>
+    </layout>
+   </widget>
   </item>
   <item>
    <layout class="QHBoxLayout" name="clusteringRunButtons">
@@ -556,7 +443,7 @@
     <item>
      <widget class="QPushButton" name="clusteringBatch">
       <property name="text">
-       <string>Batch…</string>
+       <string>Cluster all</string>
       </property>
      </widget>
     </item>
@@ -576,12 +463,40 @@
     </property>
    </widget>
   </item>
-  <item alignment="Qt::AlignRight">
-   <widget class="QPushButton" name="clusteringExport">
-    <property name="text">
-     <string>Export results…</string>
-    </property>
-   </widget>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringResultActions">
+    <item>
+     <widget class="QPushButton" name="clusteringMorphology">
+      <property name="text"><string>Morphology…</string></property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QPushButton" name="clusteringExport">
+      <property name="text"><string>Export results…</string></property>
+     </widget>
+    </item>
+   </layout>
+  </item>
+  <item>
+   <spacer name="clusteringDisplaySpacer">
+    <property name="orientation"><enum>Qt::Vertical</enum></property>
+    <property name="sizeType"><enum>QSizePolicy::Maximum</enum></property>
+    <property name="sizeHint" stdset="0"><size><width>0</width><height>20</height></size></property>
+   </spacer>
+  </item>
+  <item>
+   <layout class="QHBoxLayout" name="clusteringElementLayout" stretch="1,3">
+    <item>
+     <widget class="QLabel" name="clusteringElementLabel">
+      <property name="text">
+       <string>Element</string>
+      </property>
+     </widget>
+    </item>
+    <item>
+     <widget class="QComboBox" name="clusteringElementCombo" />
+    </item>
+   </layout>
   </item>
   <item>
    <layout class="QGridLayout" name="clusteringLayerControls" columnstretch="0,0,0,0,1">
@@ -742,7 +657,7 @@
            <number>8</number>
           </property>
           <widget class="QWidget" name="analysisLeftPanel">
-           <layout class="QVBoxLayout" name="analysisLeftLayout" stretch="2,1">
+           <layout class="QVBoxLayout" name="analysisLeftLayout" stretch="0,1">
             <property name="leftMargin"><number>0</number></property>
             <property name="topMargin"><number>0</number></property>
             <property name="rightMargin"><number>0</number></property>
@@ -925,26 +840,14 @@
 </layout>
            </widget></item>
            <item><widget class="QWidget" name="analysisLayersWidget">
-            <layout class="QVBoxLayout" name="analysisLayersLayout" stretch="0,0,0,1">
-             <item>
-              <layout class="QHBoxLayout" name="analysisReferenceLayout">
-               <item><widget class="QLabel" name="analysisReferenceLabel"><property name="text"><string>Element layer</string></property></widget></item>
-               <item><widget class="QComboBox" name="analysisReferenceCombo"/></item>
-               <item><widget class="QPushButton" name="analysisAddReference"><property name="text"><string>Add</string></property></widget></item>
-              </layout>
+            <layout class="QVBoxLayout" name="analysisLayersLayout" stretch="0,1">
+             <item alignment="Qt::AlignLeft">
+              <widget class="QToolButton" name="analysisAddLayer">
+               <property name="text"><string>Add layer</string></property>
+               <property name="toolButtonStyle"><enum>Qt::ToolButtonTextBesideIcon</enum></property>
+               <property name="popupMode"><enum>QToolButton::InstantPopup</enum></property>
+              </widget>
              </item>
-             <item>
-              <layout class="QHBoxLayout" name="analysisComparisonLayout">
-               <item><widget class="QLabel" name="analysisComparisonLabel"><property name="text"><string>Mask layer</string></property></widget></item>
-               <item><widget class="QComboBox" name="analysisComparisonCombo"/></item>
-               <item><widget class="QPushButton" name="analysisAddComparison"><property name="text"><string>Add</string></property></widget></item>
-              </layout>
-             </item>
-             <item><layout class="QHBoxLayout" name="analysisClusteringLayout">
-              <item><widget class="QLabel" name="analysisClusteringLabel"><property name="text"><string>Clustering layer</string></property></widget></item>
-              <item><widget class="QComboBox" name="analysisClusteringCombo"/></item>
-              <item><widget class="QPushButton" name="analysisAddClustering"><property name="text"><string>Add</string></property></widget></item>
-             </layout></item>
              <item>
               <widget class="LayerListWidget" name="analysisLayerList">
                <property name="sizePolicy">
@@ -960,32 +863,8 @@
            </layout>
           </widget>
           <widget class="QWidget" name="napariWidget" native="true">
-           <widget class="IconToolButton" name="analysisSaveView">
-            <property name="geometry">
-             <rect>
-              <x>0</x>
-              <y>0</y>
-              <width>32</width>
-              <height>32</height>
-             </rect>
-            </property>
-            <property name="autoRaise">
-             <bool>true</bool>
-            </property>
-           </widget>
-           <widget class="IconToolButton" name="analysisFit">
-            <property name="geometry">
-             <rect>
-              <x>38</x>
-              <y>0</y>
-              <width>32</width>
-              <height>32</height>
-             </rect>
-            </property>
-            <property name="autoRaise">
-             <bool>true</bool>
-            </property>
-           </widget>
+           <widget class="IconToolButton" name="analysisSaveView"/>
+           <widget class="IconToolButton" name="analysisFit"/>
           </widget>
           <widget class="QSplitter" name="analysisRightSplitter">
            <property name="orientation">
@@ -1086,7 +965,42 @@
                     <widget class="QComboBox" name="elementCorrelationSample" />
                    </item>
                    <item>
-                    <layout class="QHBoxLayout" name="elementCorrelationDecimalsLayout">
+                    <layout class="QHBoxLayout" name="elementCorrelationMethodLayout">
+                     <item>
+                      <widget class="QLabel" name="elementCorrelationMethodLabel">
+                       <property name="text">
+                        <string>Method</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QComboBox" name="elementCorrelationMethod" />
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="elementCorrelationRegionLayout">
+                     <item>
+                      <widget class="QLabel" name="elementCorrelationRegionLabel">
+                       <property name="text">
+                        <string>Region</string>
+                       </property>
+                      </widget>
+                     </item>
+                     <item>
+                      <widget class="QComboBox" name="elementCorrelationRegion" />
+                     </item>
+                    </layout>
+                   </item>
+                   <item>
+                    <widget class="QCheckBox" name="elementCorrelationMasks">
+                     <property name="text">
+                      <string>Use cluster masks</string>
+                     </property>
+                    </widget>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="elementCorrelationDecimalsLayout" stretch="2,1,1">
                      <item>
                       <widget class="QCheckBox" name="showElementCorrelationValues">
                        <property name="text">
@@ -1096,22 +1010,6 @@
                         <bool>true</bool>
                        </property>
                       </widget>
-                     </item>
-                     <item>
-                      <spacer name="elementCorrelationDecimalsSpacer">
-                       <property name="orientation">
-                        <enum>Qt::Horizontal</enum>
-                       </property>
-                       <property name="sizeType">
-                        <enum>QSizePolicy::Expanding</enum>
-                       </property>
-                      <property name="sizeHint" stdset="0">
-                       <size>
-                        <width>0</width>
-                        <height>0</height>
-                       </size>
-                      </property>
-                      </spacer>
                      </item>
                      <item>
                       <widget class="QLabel" name="elementCorrelationDecimalsLabel">
@@ -1142,6 +1040,11 @@
                    </layout>
                   </item>
                   <item>
+                   <widget class="QCheckBox" name="elementCorrelationCellBorders">
+                    <property name="text"><string>Draw borders between cells</string></property>
+                   </widget>
+                  </item>
+                  <item>
                    <layout class="QHBoxLayout" name="elementCorrelationPaletteLayout">
                     <item>
                      <widget class="QLabel" name="elementCorrelationPaletteLabel">
@@ -1155,24 +1058,6 @@
                     </item>
                    </layout>
                   </item>
-                  <item>
-                   <layout class="QHBoxLayout" name="elementCorrelationActions">
-                     <item>
-                      <widget class="QPushButton" name="copyElementCorrelationTable">
-                       <property name="text">
-                        <string>Copy table</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <widget class="QPushButton" name="saveElementCorrelationPlot">
-                       <property name="text">
-                        <string>Save plot…</string>
-                       </property>
-                      </widget>
-                     </item>
-                    </layout>
-                   </item>
                   </layout>
                  </widget>
                 </item>
@@ -1195,7 +1080,7 @@
                 <item>
                  <widget class="QLabel" name="elementCorrelationHelp">
                   <property name="text">
-                   <string>Double-click an off-diagonal cell to open that element pair in Element scatter.</string>
+                   <string>Double-click an off-diagonal cell to inspect the original element maps in Element scatter.</string>
                   </property>
                   <property name="wordWrap">
                    <bool>true</bool>
@@ -1223,7 +1108,10 @@
               <widget class="QWidget" name="elementCorrelationResults">
                <layout class="QVBoxLayout" name="elementCorrelationResultsLayout">
                 <item>
-                 <widget class="QWidget" name="elementCorrelationPlotHost" />
+                 <widget class="QWidget" name="elementCorrelationPlotHost">
+                  <widget class="IconToolButton" name="copyElementCorrelationTable"/>
+                  <widget class="IconToolButton" name="saveElementCorrelationPlot"/>
+                 </widget>
                 </item>
                </layout>
               </widget>
@@ -1245,7 +1133,7 @@
                <number>8</number>
               </property>
               <widget class="QWidget" name="elementScatterControls">
-               <layout class="QVBoxLayout" name="elementScatterControlsLayout" stretch="0,1,0">
+               <layout class="QVBoxLayout" name="elementScatterControlsLayout" stretch="0,0,1,0,0">
                 <item>
                  <widget class="QWidget" name="elementScatterTop">
                   <property name="sizePolicy">
@@ -1286,6 +1174,15 @@
                    <item>
                     <layout class="QGridLayout" name="elementScatterElementsLayout">
                      <item row="0" column="0">
+                      <widget class="QLabel" name="elementScatterRegionLabel">
+                       <property name="text"><string>Region</string></property>
+                       <property name="buddy"><cstring>elementScatterRegion</cstring></property>
+                      </widget>
+                     </item>
+                     <item row="0" column="1">
+                      <widget class="QComboBox" name="elementScatterRegion"/>
+                     </item>
+                     <item row="1" column="0">
                       <widget class="QLabel" name="elementScatterXLabel">
                        <property name="sizePolicy">
                         <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
@@ -1298,10 +1195,10 @@
                        </property>
                       </widget>
                      </item>
-                     <item row="0" column="1">
+                     <item row="1" column="1">
                       <widget class="QComboBox" name="elementScatterX" />
                      </item>
-                     <item row="1" column="0">
+                     <item row="2" column="0">
                       <widget class="QLabel" name="elementScatterYLabel">
                        <property name="sizePolicy">
                         <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
@@ -1314,7 +1211,7 @@
                        </property>
                       </widget>
                      </item>
-                     <item row="1" column="1">
+                     <item row="2" column="1">
                       <widget class="QComboBox" name="elementScatterY" />
                      </item>
                     </layout>
@@ -1387,39 +1284,27 @@
                     </layout>
                    </item>
                    <item>
-                    <layout class="QHBoxLayout" name="elementScatterActions" stretch="0,1">
-                     <item>
-                      <widget class="QPushButton" name="saveElementScatterPlot">
-                       <property name="text">
-                        <string>Save plot…</string>
-                       </property>
-                       <property name="sizePolicy">
-                        <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-                         <horstretch>0</horstretch>
-                         <verstretch>0</verstretch>
-                        </sizepolicy>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <spacer name="elementScatterActionSpacer">
-                       <property name="orientation">
-                        <enum>Qt::Horizontal</enum>
-                       </property>
-                       <property name="sizeType">
-                        <enum>QSizePolicy::Expanding</enum>
-                       </property>
-                      <property name="sizeHint" stdset="0">
-                       <size>
-                        <width>0</width>
-                        <height>0</height>
-                       </size>
-                      </property>
-                      </spacer>
-                     </item>
-                    </layout>
+                    <widget class="QCheckBox" name="elementScatterTrend">
+                     <property name="text"><string>Show trend line</string></property>
+                    </widget>
                    </item>
                   </layout>
+                 </widget>
+                </item>
+                <item>
+                 <widget class="QLabel" name="elementScatterStatus">
+                  <property name="sizePolicy">
+                   <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
+                    <horstretch>0</horstretch>
+                    <verstretch>0</verstretch>
+                   </sizepolicy>
+                  </property>
+                  <property name="text">
+                   <string />
+                  </property>
+                  <property name="wordWrap">
+                   <bool>true</bool>
+                  </property>
                  </widget>
                 </item>
                 <item stretch="1">
@@ -1439,35 +1324,28 @@
                  </spacer>
                 </item>
                 <item>
-                 <widget class="QLabel" name="elementScatterHelp">
-                  <property name="sizePolicy">
-                   <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
-                    <horstretch>0</horstretch>
-                    <verstretch>0</verstretch>
-                   </sizepolicy>
-                  </property>
-                  <property name="text">
-                   <string>Density plots show all pixels; Scatter plots sample up to 100,000.</string>
-                  </property>
-                  <property name="wordWrap">
-                   <bool>true</bool>
-                  </property>
-                 </widget>
+                 <layout class="QHBoxLayout" name="elementScatterBlockLayout">
+                  <item>
+                   <widget class="QPushButton" name="elementScatterBlockTest">
+                    <property name="text">
+                     <string>Block-shuffle test</string>
+                    </property>
+                   </widget>
+                  </item>
+                  <item>
+                   <widget class="QSpinBox" name="elementScatterBlockSize">
+                    <property name="minimum"><number>1</number></property>
+                    <property name="maximum"><number>1024</number></property>
+                    <property name="value"><number>8</number></property>
+                    <property name="suffix"><string> px</string></property>
+                   </widget>
+                  </item>
+                 </layout>
                 </item>
                 <item>
-                 <widget class="QLabel" name="elementScatterStatus">
-                  <property name="sizePolicy">
-                   <sizepolicy hsizetype="Preferred" vsizetype="Maximum">
-                    <horstretch>0</horstretch>
-                    <verstretch>0</verstretch>
-                   </sizepolicy>
-                  </property>
-                  <property name="text">
-                   <string />
-                  </property>
-                  <property name="wordWrap">
-                   <bool>true</bool>
-                  </property>
+                 <widget class="QLabel" name="elementScatterBlockStatus">
+                  <property name="wordWrap"><bool>true</bool></property>
+                  <property name="textInteractionFlags"><set>Qt::TextSelectableByMouse</set></property>
                  </widget>
                 </item>
                </layout>
@@ -1475,9 +1353,88 @@
               <widget class="QWidget" name="elementScatterResults">
                <layout class="QVBoxLayout" name="elementScatterResultsLayout">
                 <item>
-                 <widget class="QWidget" name="elementScatterPlotHost" />
+                 <widget class="QWidget" name="elementScatterPlotHost">
+                  <widget class="IconToolButton" name="saveElementScatterPlot"/>
+                 </widget>
                 </item>
                </layout>
+              </widget>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="elementPcaTab">
+           <attribute name="title"><string>Element PCA</string></attribute>
+           <layout class="QVBoxLayout" name="elementPcaLayout">
+            <item>
+             <widget class="QSplitter" name="elementPcaSplitter">
+              <property name="orientation"><enum>Qt::Horizontal</enum></property>
+              <property name="handleWidth"><number>8</number></property>
+              <widget class="QWidget" name="pcaControls">
+               <layout class="QVBoxLayout" name="pcaControlsLayout">
+                <item><widget class="QLabel" name="pcaSampleLabel">
+                 <property name="text"><string>Sample</string></property>
+                </widget></item>
+                <item><widget class="QComboBox" name="pcaSample" /></item>
+                <item><widget class="QCheckBox" name="pcaUseMasks">
+                 <property name="text"><string>Use cluster masks</string></property>
+                </widget></item>
+                <item><widget class="QCheckBox" name="pcaScale">
+                 <property name="text"><string>Scale to unit variance</string></property>
+                </widget></item>
+                <item><widget class="QCheckBox" name="pcaCenter">
+                 <property name="text"><string>Center at the mean</string></property>
+                </widget></item>
+                <item><widget class="QPushButton" name="pcaExportTable">
+                 <property name="text"><string>Export loadings…</string></property>
+                </widget></item>
+                <item><spacer name="pcaSpacer">
+                 <property name="orientation"><enum>Qt::Vertical</enum></property>
+                 <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                </spacer></item>
+                <item><widget class="QLabel" name="pcaStatus">
+                 <property name="wordWrap"><bool>true</bool></property>
+                </widget></item>
+               </layout>
+              </widget>
+              <widget class="QTabWidget" name="pcaResults">
+               <widget class="QWidget" name="pcaMapPage">
+                <attribute name="title"><string>Component map</string></attribute>
+                <layout class="QVBoxLayout" name="pcaMapLayout">
+                 <item><layout class="QHBoxLayout" name="pcaMapControls">
+                  <item><widget class="QLabel" name="pcaComponentLabel">
+                   <property name="text"><string>Component</string></property>
+                  </widget></item>
+                  <item><widget class="QComboBox" name="pcaComponent" /></item>
+                  <item><widget class="QLabel" name="pcaPaletteLabel"><property name="text"><string>Palette</string></property></widget></item>
+                  <item><widget class="QComboBox" name="pcaPalette" /></item>
+                  <item><widget class="QLabel" name="pcaComponentStats" /></item>
+                  <item><spacer name="pcaMapSpacer">
+                   <property name="orientation"><enum>Qt::Horizontal</enum></property>
+                   <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+                  </spacer></item>
+                  <item><widget class="QPushButton" name="pcaExportMap">
+                   <property name="text"><string>Export map…</string></property>
+                  </widget></item>
+                 </layout></item>
+                 <item><widget class="QWidget" name="pcaMapHost" /></item>
+                </layout>
+               </widget>
+               <widget class="QWidget" name="pcaScreePage">
+                <attribute name="title"><string>Scree</string></attribute>
+                <layout class="QVBoxLayout" name="pcaScreeLayout">
+                  <item><widget class="QCheckBox" name="pcaLogScale"><property name="text"><string>Log scale</string></property></widget></item>
+                 <item><widget class="QWidget" name="pcaScreeHost">
+                  <widget class="IconToolButton" name="pcaExportScree"/>
+                 </widget></item>
+                </layout>
+               </widget>
+               <widget class="QWidget" name="pcaLoadingsPage">
+                <attribute name="title"><string>Loadings</string></attribute>
+                <layout class="QVBoxLayout" name="pcaLoadingsLayout">
+                 <item><widget class="ResultTableView" name="pcaLoadings" /></item>
+                </layout>
+               </widget>
               </widget>
              </widget>
             </item>
@@ -1620,6 +1577,11 @@
                 </layout>
                </item>
                <item>
+                <widget class="QCheckBox" name="sampleSimilarityCellBorders">
+                 <property name="text"><string>Draw borders between cells</string></property>
+                </widget>
+               </item>
+               <item>
                 <layout class="QHBoxLayout" name="sampleSimilarityPaletteLayout">
                  <item>
                   <widget class="QLabel" name="sampleSimilarityPaletteLabel">
@@ -1633,23 +1595,10 @@
                  </item>
                 </layout>
                </item>
-               <item>
-                <layout class="QHBoxLayout" name="sampleSimilarityActions">
-                  <item>
-                   <widget class="QPushButton" name="copySampleSimilarityTable">
-                    <property name="text">
-                     <string>Copy table</string>
-                    </property>
-                   </widget>
-                  </item>
-                  <item>
-                   <widget class="QPushButton" name="saveSampleSimilarityPlot">
-                    <property name="text">
-                     <string>Save plot…</string>
-                    </property>
-                   </widget>
-                  </item>
-                 </layout>
+                <item>
+                 <widget class="QPushButton" name="sampleSimilarityCohort">
+                  <property name="text"><string>Cohort analysis…</string></property>
+                 </widget>
                 </item>
                 <item>
                  <widget class="QLabel" name="sampleSimilarityStatus">
@@ -1672,7 +1621,10 @@
               <widget class="QWidget" name="sampleSimilarityResults">
                <layout class="QVBoxLayout" name="sampleSimilarityResultsLayout">
                 <item>
-                 <widget class="QWidget" name="sampleSimilarityPlotHost" />
+                 <widget class="QWidget" name="sampleSimilarityPlotHost">
+                  <widget class="IconToolButton" name="copySampleSimilarityTable"/>
+                  <widget class="IconToolButton" name="saveSampleSimilarityPlot"/>
+                 </widget>
                 </item>
                </layout>
               </widget>
@@ -1736,13 +1688,28 @@
                    <item>
                     <layout class="QHBoxLayout" name="clusterDistanceValueLayout">
                      <item><widget class="QLabel" name="clusterDistanceValueLabel">
-                      <property name="text"><string>Show distances as</string></property>
+                      <property name="text"><string>Measure</string></property>
                      </widget></item>
                      <item><widget class="QComboBox" name="clusterDistanceValue">
                       <item><property name="text"><string>Physical distance</string></property></item>
                       <item><property name="text"><string>Pixels</string></property></item>
                       <item><property name="text"><string>Null-model normalized</string></property></item>
                       <item><property name="text"><string>Null-model percentile</string></property></item>
+                      <item><property name="text"><string>Centroid coincidence</string></property></item>
+                     </widget></item>
+                    </layout>
+                   </item>
+                   <item>
+                    <layout class="QHBoxLayout" name="clusterDistanceRadiusLayout">
+                     <item><widget class="QLabel" name="clusterDistanceRadiusLabel">
+                      <property name="text"><string>Coincidence radius</string></property>
+                     </widget></item>
+                     <item><widget class="QDoubleSpinBox" name="clusterDistanceRadius">
+                      <property name="decimals"><number>1</number></property>
+                      <property name="minimum"><double>0.1</double></property>
+                      <property name="maximum"><double>1000</double></property>
+                      <property name="value"><double>3.0</double></property>
+                      <property name="suffix"><string> px</string></property>
                      </widget></item>
                     </layout>
                    </item>
@@ -1813,6 +1780,11 @@
                    </widget>
                   </item>
                   <item>
+                   <widget class="QCheckBox" name="clusterDistanceCellBorders">
+                    <property name="text"><string>Draw borders between cells</string></property>
+                   </widget>
+                  </item>
+                  <item>
                    <layout class="QHBoxLayout" name="clusterDistancePaletteLayout">
                     <item>
                      <widget class="QLabel" name="clusterDistancePaletteLabel">
@@ -1826,63 +1798,39 @@
                     </item>
                    </layout>
                   </item>
-                  <item>
-                   <layout class="QHBoxLayout" name="clusterDistanceActions">
-                     <item>
-                      <widget class="QPushButton" name="copyClusterDistanceTable">
-                       <property name="text">
-                        <string>Copy table</string>
-                       </property>
-                      </widget>
-                     </item>
-                     <item>
-                      <widget class="QPushButton" name="saveClusterDistancePlot">
-                       <property name="text">
-                        <string>Save plot…</string>
-                       </property>
-                      </widget>
-                     </item>
-                    </layout>
-                   </item>
                   </layout>
                  </widget>
                 </item>
-                <item stretch="1">
-                 <spacer name="clusterDistanceSpacer">
-                  <property name="orientation">
-                   <enum>Qt::Vertical</enum>
-                  </property>
-                  <property name="sizeType">
-                   <enum>QSizePolicy::Expanding</enum>
-                  </property>
-                 <property name="sizeHint" stdset="0">
-                  <size>
-                   <width>0</width>
-                   <height>0</height>
-                  </size>
-                 </property>
-                 </spacer>
-                </item>
                 <item>
-                 <widget class="QLabel" name="clusterDistanceHelp">
-                  <property name="text">
-                   <string>Rows are source elements; columns are target elements. Each cell gives the mean distance from source clusters to their nearest target cluster. The standard deviation describes the spread of individual distances, with the same scaling as the mean.</string>
+                 <widget class="QPlainTextEdit" name="clusterDistanceHelp">
+                  <property name="frameShape"><enum>QFrame::NoFrame</enum></property>
+                  <property name="verticalScrollBarPolicy"><enum>Qt::ScrollBarAsNeeded</enum></property>
+                  <property name="horizontalScrollBarPolicy"><enum>Qt::ScrollBarAlwaysOff</enum></property>
+                  <property name="readOnly"><bool>true</bool></property>
+                  <property name="directionHelp" stdset="0">
+                   <string>Rows show source elements and columns show target elements.</string>
                   </property>
-                  <property name="wordWrap">
-                   <bool>true</bool>
-                  </property>
-                 </widget>
-                </item>
-                <item>
-                 <widget class="QLabel" name="clusterDistanceNullHelp">
-                  <property name="text">
-                   <string>The null model compares the observed distances with those expected if clusters were randomly scattered across the areas occupied by any of the clustered elements. Each element keeps its observed number of clusters, but their positions are randomized independently.
+                  <property name="distanceHelp" stdset="0">
+                   <string>Each cell shows the mean distance from each source cluster’s centroid to the nearest target cluster’s centroid. On the diagonal, each cluster is compared with its nearest neighbour of the same element.
 
-Expected distances and percentiles are estimated from 1,000 random arrangements (with a fixed seed). All clustered elements define the available area, including those hidden by the cluster-count filter.
-
-Normalized distances are observed means divided by their random expectations. Percentiles give the percentage of random arrangements with a smaller mean distance than observed.</string>
+The standard deviation describes the spread of these distances.</string>
                   </property>
-                  <property name="wordWrap"><bool>true</bool></property>
+                  <property name="nullHelp" stdset="0">
+                   <string>Each cell compares the observed mean nearest-neighbour distance between cluster centroids with the means from 1,000 random arrangements.
+
+The available area is defined by the union of all cluster masks, including elements hidden by the cluster-count filter. The null model places centroids independently for each element within that area, keeping the observed cluster counts.</string>
+                  </property>
+                  <property name="normalizedHelp" stdset="0">
+                   <string>The observed mean is divided by the expected mean. Values below 1 indicate closer neighbours than expected. The standard deviation is divided by the same expected mean.</string>
+                  </property>
+                  <property name="percentileHelp" stdset="0">
+                   <string>The percentile is the percentage of random arrangements with a smaller mean distance than observed.</string>
+                  </property>
+                  <property name="coincidenceHelp" stdset="0">
+                   <string>Each cell shows the percentage of source clusters with a target cluster within the chosen radius. The radius is measured in pixels from centroid to centroid, regardless of cluster size or shape.
+
+Several source clusters may coincide with the same target cluster. The percentage for A relative to B can therefore differ from that for B relative to A. Clusters need not overlap.</string>
+                  </property>
                  </widget>
                 </item>
                 <item>
@@ -1906,12 +1854,68 @@ Normalized distances are observed means divided by their random expectations. Pe
               <widget class="QWidget" name="clusterDistanceResults">
                <layout class="QVBoxLayout" name="clusterDistanceResultsLayout">
                 <item>
-                 <widget class="QWidget" name="clusterDistancePlotHost" />
+                 <widget class="QWidget" name="clusterDistancePlotHost">
+                  <widget class="IconToolButton" name="copyClusterDistanceTable"/>
+                  <widget class="IconToolButton" name="saveClusterDistancePlot"/>
+                 </widget>
                 </item>
                </layout>
               </widget>
              </widget>
             </item>
+           </layout>
+          </widget>
+          <widget class="QWidget" name="regionMeasurementsTab">
+           <attribute name="title"><string>Region measurements</string></attribute>
+           <layout class="QVBoxLayout" name="regionMeasurementsLayout">
+            <item>
+             <layout class="QHBoxLayout" name="regionMeasurementControls" stretch="0,0,0,0,1,0">
+              <property name="spacing"><number>16</number></property>
+              <item><layout class="QHBoxLayout" name="regionSampleLayout" stretch="0,1">
+               <property name="spacing"><number>5</number></property>
+               <item><widget class="QLabel" name="regionSampleLabel">
+                <property name="text"><string>Sample</string></property>
+               </widget></item>
+               <item><widget class="QComboBox" name="regionSample">
+                <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToContents</enum></property>
+               </widget></item>
+              </layout></item>
+              <item><layout class="QHBoxLayout" name="regionAnnotationLayout" stretch="0,1">
+               <property name="spacing"><number>5</number></property>
+               <item><widget class="QLabel" name="regionAnnotationLabel">
+                <property name="text"><string>Annotation</string></property>
+               </widget></item>
+               <item><widget class="QComboBox" name="regionAnnotation">
+                <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToContents</enum></property>
+               </widget></item>
+              </layout></item>
+              <item><layout class="QHBoxLayout" name="regionRingLayout">
+               <property name="spacing"><number>5</number></property>
+               <item><widget class="QLabel" name="regionRingLabel">
+                <property name="text"><string>Ring width</string></property>
+               </widget></item>
+               <item><widget class="QSpinBox" name="regionRingWidth">
+                <property name="maximum"><number>200</number></property>
+                <property name="suffix"><string> px</string></property>
+               </widget></item>
+              </layout></item>
+              <item><widget class="QCheckBox" name="regionCountClusters">
+               <property name="text"><string>Measure clusters</string></property>
+              </widget></item>
+              <item><spacer name="regionActionsSpacer">
+               <property name="orientation"><enum>Qt::Horizontal</enum></property>
+               <property name="sizeType"><enum>QSizePolicy::Expanding</enum></property>
+               <property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property>
+              </spacer></item>
+              <item><widget class="QPushButton" name="regionExport">
+               <property name="text"><string>Export CSV…</string></property>
+              </widget></item>
+             </layout>
+            </item>
+            <item><widget class="ResultTableView" name="regionMeasurementsTable" /></item>
+            <item><widget class="QLabel" name="regionMeasurementStatus">
+             <property name="wordWrap"><bool>true</bool></property>
+            </widget></item>
            </layout>
           </widget>
          </widget>
@@ -1945,6 +1949,7 @@ Normalized distances are observed means divided by their random expectations. Pe
     <addaction name="menuRecentProjects"/>
     <addaction name="actionSaveProject"/>
     <addaction name="actionExportTraining"/>
+    <addaction name="actionTrainSegmentation"/>
     <addaction name="separator"/>
     <addaction name="actionQuit"/>
    </widget>
@@ -1952,6 +1957,11 @@ Normalized distances are observed means divided by their random expectations. Pe
     <property name="title">
      <string>&amp;Edit</string>
     </property>
+    <addaction name="actionCut"/>
+    <addaction name="actionCopy"/>
+    <addaction name="actionPaste"/>
+    <addaction name="actionSelectAll"/>
+    <addaction name="separator"/>
     <addaction name="actionSettings"/>
    </widget>
    <widget class="QMenu" name="menuHelp">
@@ -1964,6 +1974,10 @@ Normalized distances are observed means divided by their random expectations. Pe
    <addaction name="menuEdit"/>
    <addaction name="menuHelp"/>
   </widget>
+  <action name="actionCut"><property name="text"><string>Cu&amp;t</string></property></action>
+  <action name="actionCopy"><property name="text"><string>&amp;Copy</string></property></action>
+  <action name="actionPaste"><property name="text"><string>&amp;Paste</string></property></action>
+  <action name="actionSelectAll"><property name="text"><string>Select &amp;all</string></property></action>
   <action name="actionSettings">
    <property name="text">
     <string>&amp;Settings…</string>
@@ -1972,9 +1986,6 @@ Normalized distances are observed means divided by their random expectations. Pe
   <action name="actionAbout">
    <property name="text">
     <string>&amp;About…</string>
-   </property>
-   <property name="shortcut">
-    <string>Ctrl+A</string>
    </property>
   </action>
   <action name="actionNewProject">
@@ -2001,6 +2012,9 @@ Normalized distances are observed means divided by their random expectations. Pe
   <action name="actionExportTraining">
    <property name="text"><string>Export training masks…</string></property>
   </action>
+  <action name="actionTrainSegmentation">
+   <property name="text"><string>Train segmentation model…</string></property>
+  </action>
   <action name="actionOpenFile">
    <property name="text">
     <string>&amp;Add sample(s)…</string>
@@ -2019,6 +2033,7 @@ Normalized distances are observed means divided by their random expectations. Pe
   </action>
  </widget>
  <customwidgets>
+  <customwidget><class>ResultTableView</class><extends>QTableView</extends><header>exhale.widgets</header></customwidget>
   <customwidget><class>SampleTreeWidget</class><extends>QTreeWidget</extends><header>exhale.project.sampletree</header></customwidget>
   <customwidget>
    <class>ItemTreeWidget</class>
@@ -2064,6 +2079,7 @@ Normalized distances are observed means divided by their random expectations. Pe
   <tabstop>elementName</tabstop>
   <tabstop>elementNormalizer</tabstop>
   <tabstop>elementList</tabstop>
+  <tabstop>showImagesFromAllSamples</tabstop>
   <tabstop>imageList</tabstop>
   <tabstop>addImageButton</tabstop>
   <tabstop>deleteImageButton</tabstop>

@@ -7,6 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 from qtpy import QtWidgets
 
+from exhale.analysis.component_export import ComponentMap, component_layout, export_component
 from exhale.analysis.matrix_export_dialog import MatrixExportDialog
 from exhale.analysis.matrixplots import correlation_matrix_spec
 from exhale.data.plotsettings import MatrixPlotSettings, MatrixPublicationSettings
@@ -85,3 +86,38 @@ def test_percentile_export_precision_preserves_distance_decimal_setting():
     assert not dialog.decimals.isEnabled()
     dialog.accept()
     assert plot.decimals == 4
+
+
+def test_component_export_uses_full_raster_and_shared_figure_controls(tmp_path):
+    from PIL import Image
+
+    spec = ComponentMap(np.array([[-1.0, 0.0, 1.0], [1.0, np.nan, -1.0]]), 1.0)
+    plot = MatrixPlotSettings()
+    publication = MatrixPublicationSettings()
+    dialog = MatrixExportDialog(publication, plot, spec)
+    assert all(
+        w.isHidden()
+        for w in (dialog.showValues, dialog.decimals, dialog.decimalsLabel, dialog.cellBorders)
+    )
+    dialog.colorBarPosition.setCurrentIndex(dialog.colorBarPosition.findData("hidden"))
+    dialog.accept()
+    export_component(spec, publication, plot, tmp_path / "map.png")
+    with Image.open(tmp_path / "map.png") as image:
+        assert image.size == (3, 2)
+        assert image.getpixel((0, 0)) != image.getpixel((2, 0))
+        assert image.getpixel((1, 1))[:3] == (255, 255, 255)
+
+    plot.width_mm = 101.6
+    plot.dpi = 150
+    plot.color_bar_position = "left"
+    layout = component_layout(spec, publication, plot)
+    assert layout.bar.right() < layout.image.left()
+    assert np.isclose(layout.image.width() / layout.image.height(), 1.5)
+    plot.height_mm = 76.2
+    for ext in ("png", "pdf", "svg"):
+        export_component(spec, publication, plot, tmp_path / f"map.{ext}")
+    with Image.open(tmp_path / "map.png") as image:
+        assert image.size == (600, 450)
+    assert (tmp_path / "map.pdf").read_bytes().startswith(b"%PDF")
+    svg = (tmp_path / "map.svg").read_text()
+    assert "<image" in svg and "Component score" in svg

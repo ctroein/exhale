@@ -411,7 +411,7 @@ def test_added_element_uses_auto_color_and_keeps_it_on_refresh(viewer, has_mask)
         _display_result=active,
         naparihelper=viewer,
         _reference_refs=lambda: active.reference_refs if has_mask else preview.reference_refs,
-        _refresh_reference_choices=Mock(),
+        _update_layer_menu_button=Mock(),
         _preview=lambda **kwargs: preview,
         window=SimpleNamespace(
             project_state_manager=Mock(),
@@ -556,16 +556,16 @@ def test_clustering_overlays_are_read_only_and_removed_when_no_longer_selected(v
     saved = result([[0, 1], [1, 0]])
     labels = np.array([[2, 0], [2, 3]], dtype=np.uint32)
     identity = "clustering:method:element"
-    viewer.set_result(saved, clustering_layers=[(identity, "Fe clusters", labels)])
+    viewer.set_result(saved, label_overlays=[(identity, "Fe clusters", labels)])
     overlay = next(
-        layer for layer in viewer.user_layers() if layer.metadata.get("exhale_clustering_id")
+        layer for layer in viewer.user_layers() if layer.metadata.get("exhale_label_overlay_id")
     )
     np.testing.assert_array_equal(overlay.data, labels)
     assert not overlay.editable
     assert viewer.layer_identity(overlay) == identity
     viewer.set_label_presentation(overlay, viewer.LABEL_MONOCHROME, (0, 0, 1, 1), 0)
     state = viewer.layer_settings()
-    viewer.set_result(saved, clustering_layers=[(identity, "Fe clusters", labels)])
+    viewer.set_result(saved, label_overlays=[(identity, "Fe clusters", labels)])
     viewer.apply_layer_settings(state)
     assert next(layer for layer in viewer.user_layers() if layer is overlay) is overlay
     assert viewer.label_display_mode(overlay)[0] == viewer.LABEL_MONOCHROME

@@ -15,10 +15,16 @@ def test_entering_saved_edits_notifies_once_not_on_refresh(changed, already_acti
     tabs = QtWidgets.QTabWidget()
     page = QtWidgets.QWidget()
     tabs.addTab(page, "Edit")
+    workflow = QtWidgets.QTabWidget()
+    workflow.addTab(QtWidgets.QWidget(), "Run")
+    inspect_page = QtWidgets.QWidget()
+    workflow.addTab(inspect_page, "Inspect")
     draft = SimpleNamespace(changed=changed, source=SimpleNamespace(sample_id="sample"))
     control = SimpleNamespace(
         window=SimpleNamespace(
             project_data=SimpleNamespace(segmentation_edit_sessions={"sample": draft}),
+            analysisWorkflowTabs=workflow,
+            analysisInspectPage=inspect_page,
             analysisProcessingTabs=tabs,
             analysisEditingPage=page,
         ),
@@ -26,8 +32,9 @@ def test_entering_saved_edits_notifies_once_not_on_refresh(changed, already_acti
         _result_sample_id=None,
         current_sample=lambda: SimpleNamespace(sample_id="sample"),
         current_candidate=lambda: SimpleNamespace(result=object()),
+        _history=lambda: None,
         update_channels=Mock(),
-        _refresh_reference_choices=Mock(),
+        _update_layer_menu_button=Mock(),
         _refresh_masks=Mock(),
         _load_method_parameters=Mock(),
         _notify_resumed_edits=Mock(),

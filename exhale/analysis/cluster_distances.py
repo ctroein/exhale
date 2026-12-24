@@ -12,7 +12,7 @@ from scipy.spatial import cKDTree
 
 @dataclass(frozen=True)
 class ClusterDistanceMatrix:
-    """Mean directed nearest-centroid distances for a sample's elements."""
+    """Directed nearest-centroid summaries for a sample's elements."""
 
     labels: tuple[str, ...]
     keys: tuple[str, ...]
@@ -25,6 +25,11 @@ class ClusterDistanceMatrix:
     random_expectations: np.ndarray | None = None
     percentile: bool = False
     simulations: int = 0
+    coincidence_radius_px: float | None = None
+
+    @property
+    def coincidence_label(self) -> str:
+        return f"Centroid coincidence within {self.coincidence_radius_px:g} px (%)"
 
 
 @dataclass(frozen=True)
@@ -189,12 +194,17 @@ def cluster_distance_matrix(
     *,
     resolution: float,
     units: str,
+    coincidence_radius_px: float | None = None,
 ) -> ClusterDistanceMatrix:
-    """Compute row-to-column mean nearest-centroid distances in physical units."""
+    """Summarize directed nearest centroids as distances or coincidence within a pixel radius."""
     if not (len(channels) == len(labels) == len(keys)):
         raise ValueError("Channels, labels and keys must have equal lengths")
     if not np.isfinite(resolution) or resolution <= 0:
         raise ValueError("XRF resolution must be positive")
+    if coincidence_radius_px is not None and (
+        not np.isfinite(coincidence_radius_px) or coincidence_radius_px <= 0
+    ):
+        raise ValueError("Cluster coincidence radius must be positive")
 
     points = tuple(_centroids(channel) for channel in channels)
     size = len(channels)
@@ -209,12 +219,15 @@ def cluster_distance_matrix(
             if tree is None:
                 continue
             if row == column:
-                if len(source) < 2:
+                if coincidence_radius_px is not None or len(source) < 2:
                     continue
                 distances, _indices = tree.query(source, k=2)
                 distances = distances[:, 1]
             else:
                 distances, _indices = tree.query(source, k=1)
+            if coincidence_radius_px is not None:
+                values[row, column] = 100.0 * np.mean(distances <= coincidence_radius_px)
+                continue
             distances = np.asarray(distances, dtype=np.float64) * resolution
             values[row, column] = float(np.mean(distances))
             if len(distances) >= 2:
@@ -227,4 +240,5 @@ def cluster_distance_matrix(
         np.sqrt(variances),
         counts,
         units,
+        coincidence_radius_px=coincidence_radius_px,
     )

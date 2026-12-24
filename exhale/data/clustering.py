@@ -1,16 +1,30 @@
-"""Clustering method identity, shared abundance defaults and immutable batch inputs."""
+"""Clustering method identities, defaults and immutable batch inputs."""
 
 from dataclasses import dataclass
 
 from .source_refs import ElementRef
 
-DEFAULT_CLUSTERING_METHOD = "intensity-partition"
-ABUNDANCE_DEFAULTS = {
-    "min_cluster_size": 10,
-    "radius": 2.0,
-    "cutoff_scale": 3.0,
-    "auto_cutoff": True,
-    "prominence": 16.0,
+TEXTURE_HYSTERESIS_METHOD = "texture-hysteresis"
+OTSU_METHOD = "otsu"
+TRIANGLE_METHOD = "triangle"
+DEFAULT_CLUSTERING_METHOD = TEXTURE_HYSTERESIS_METHOD
+# The chooser and the analysis fallback use the same order.
+CLUSTERING_METHOD_NAMES = {
+    TEXTURE_HYSTERESIS_METHOD: "Texture + hysteresis",
+    OTSU_METHOD: "Otsu",
+    TRIANGLE_METHOD: "Triangle",
+}
+CLUSTERING_METHOD_IDS = tuple(CLUSTERING_METHOD_NAMES)
+DEFAULT_MINIMUM_CLUSTER_SIZE = 3
+CLUSTERING_OPTION_DEFAULTS = {
+    TEXTURE_HYSTERESIS_METHOD: {
+        "low_percentile": 95.0,
+        "high_percentile": 98.0,
+        "texture_percentile": 99.0,
+        "texture_sigma": 1.0,
+    },
+    OTSU_METHOD: {"histogram_bins": 256},
+    TRIANGLE_METHOD: {"histogram_bins": 256},
 }
 
 

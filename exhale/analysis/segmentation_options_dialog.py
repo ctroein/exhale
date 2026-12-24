@@ -1,6 +1,6 @@
 """Method-specific inference settings and internal preprocessing parameters."""
 
-from qtpy import QtWidgets
+from qtpy import QtCore, QtWidgets
 
 from ..data.projectdata import SegmentationParameters
 from ..tooltips import SEGMENTATION_OPTIONS_DIALOG, apply_tooltips
@@ -40,6 +40,20 @@ class SegmentationOptionsDialog(QtWidgets.QDialog, Ui_SegmentationOptionsDialog)
     def restore_defaults(self):
         """Restore the active method's inference and preprocessing defaults."""
         self.set_parameters(self._default_parameters[self.method_id])
+
+    def set_checkpoint(self, path):
+        """Show the project checkpoint independently of saved sample options."""
+        with QtCore.QSignalBlocker(self.cellpose3Checkpoint):
+            self.cellpose3Checkpoint.clear()
+            self.cellpose3Checkpoint.addItem("Distributed model", "distributed")
+            if path is not None:
+                name = path.parent.name if path.name == "model.pt" else path.name
+                self.cellpose3Checkpoint.addItem(name, "custom")
+                self.cellpose3Checkpoint.setCurrentIndex(1)
+            self.cellpose3Checkpoint.addItem("Choose checkpoint…", "browse")
+        self.cellpose3Checkpoint.setToolTip(
+            SEGMENTATION_OPTIONS_DIALOG["cellpose3Checkpoint"] if path is None else str(path)
+        )
 
     def set_method(self, method_id: str) -> None:
         """Select a method page while preserving the other method’s controls."""

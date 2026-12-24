@@ -161,11 +161,15 @@ class ElementController:
 
     def sample_changed(self) -> None:
         """Update the channels and element editor for the selected sample."""
+        self.window.image_controller.refresh_list()
+        self.refresh_sample_elements()
+
+    def refresh_sample_elements(self) -> None:
+        """Rebuild the channel controls without replacing the selected image row."""
         window = self.window
         sample = self.current_sample()
         window.label.setText("Sample elements")
         window.addImageButton.setEnabled(sample is not None)
-        window.image_controller.refresh_list(None if sample is None else sample.sample_id)
 
         self.clear_selection()
         with QtCore.QSignalBlocker(window.elementList):
@@ -351,7 +355,10 @@ class ElementController:
             return
         self.window.image_controller.composer.coord_mapping = None
         self.window.elementPlot.set_image(
-            self.current_element.transformedData(), reset_view=reset_view
+            self.current_element.transformedData(),
+            reset_view=reset_view,
+            scale_settings=self.window.project_data.image_defaults,
+            plot_type="element-maps",
         )
 
     def show_current_element(self) -> None:

@@ -17,6 +17,7 @@ from exhale.analysis.matrixplots import (
     matrix_text_layout,
 )
 from exhale.data.plotsettings import MatrixPlotSettings
+from exhale.widgets import IconToolButton
 
 _APP = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
@@ -26,16 +27,19 @@ def test_matrix_view_does_not_rebuild_an_unchanged_result():
     show_values = QtWidgets.QCheckBox()
     decimals = QtWidgets.QSpinBox()
     decimals_label = QtWidgets.QLabel()
-    copy_button = QtWidgets.QPushButton()
+    cell_borders = QtWidgets.QCheckBox()
+    copy_button = IconToolButton()
     palette = QtWidgets.QComboBox()
     view = CorrelationMatrixView(
         host,
         show_values,
         decimals,
         decimals_label,
+        cell_borders,
         copy_button,
         palette,
         MatrixPlotSettings(),
+        export_button=IconToolButton(),
     )
     result = SimpleNamespace(values=np.eye(2), labels=("A", "B"))
     update = Mock(wraps=view._update_plot_spec)
@@ -47,6 +51,14 @@ def test_matrix_view_does_not_rebuild_an_unchanged_result():
     update.assert_called_once_with()
     decimals.setValue(decimals.value() + 1)
     assert update.call_count == 2
+    frame = view.plot.matrix_border.path()
+    cell_borders.click()
+    assert view._settings.cell_borders
+    assert view.plot.matrix_border.path().elementCount() == frame.elementCount() + 4
+    view._settings.cell_borders = False
+    view.reload_settings()
+    assert not cell_borders.isChecked()
+    assert view.plot.matrix_border.path() == frame
     host.close()
 
 
@@ -70,6 +82,7 @@ def _wheel(widget, delta):
 def test_initial_matrix_uses_default_one_digit_padding_when_it_fits():
     values = np.eye(4)
     widget = CorrelationPlotWidget()
+    widget.install_controls(IconToolButton(), IconToolButton())
     widget.resize(800, 600)
     widget.show()
     _APP.processEvents()
@@ -90,6 +103,12 @@ def test_initial_matrix_uses_default_one_digit_padding_when_it_fits():
     before = view_box.viewRect().width()
     _wheel(widget, 120)
     assert view_box.viewRect().width() < before
+    export, copy = widget.controls.buttons
+    assert copy.geometry().right() < export.x()
+    assert (
+        export.x() + export.width()
+        == widget.matrix_plot.mapFromScene(view_box.sceneBoundingRect().topRight()).x() - 6
+    )
     widget.close()
 
 
@@ -420,6 +439,7 @@ def test_initial_matrix_keeps_default_padding_when_scrolling_is_needed():
 
 def test_density_one_point_reference_maps_to_ten_percent_after_smoothing():
     from exhale.analysis.correlations import DensityGrid
+    from exhale.analysis.scatter import ScatterResult, density_chart
 
     widget = CorrelationPlotWidget()
     for bins in (50, 100, 500):
@@ -427,7 +447,8 @@ def test_density_one_point_reference_maps_to_ten_percent_after_smoothing():
         area = (edges[1] - edges[0]) ** 2
         density = np.zeros((bins, bins))
         density[bins // 2, bins // 2] = 1.0 / area
-        widget.show_density(DensityGrid(edges, edges, density, count=1), "A", "B")
+        chart = density_chart(DensityGrid(edges, edges, density, count=1), "A", "B")
+        widget.show_scatter_result(ScatterResult(chart, 1, np.nan, None, (0, 1, 0, 1)))
         lower, upper = widget.density_image.getLevels()
         peak = widget.density_image.image.max()
         assert (peak - lower) / (upper - lower) == pytest.approx(0.1)

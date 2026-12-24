@@ -361,22 +361,26 @@ class LayerRowWidget(QtWidgets.QWidget):
             remove_layout.setContentsMargins(0, 0, 0, 0)
             if any(
                 key in layer.metadata
-                for key in ("exhale_reference_ref", "exhale_comparison_id", "exhale_clustering_id")
+                for key in (
+                    "exhale_reference_ref",
+                    "exhale_comparison_id",
+                    "exhale_label_overlay_id",
+                )
             ):
                 remove = QtWidgets.QToolButton()
                 comparison_id = layer.metadata.get("exhale_comparison_id")
-                clustering_id = layer.metadata.get("exhale_clustering_id")
+                overlay_id = layer.metadata.get("exhale_label_overlay_id")
                 remove.setObjectName(
-                    "removeClusteringLayer"
-                    if clustering_id is not None
+                    "removeLabelOverlay"
+                    if overlay_id is not None
                     else "removeComparisonLayer"
                     if comparison_id is not None
                     else "removeReferenceLayer"
                 )
                 remove.setIcon(icons.icon(icons.IconName.DELETE))
-                if clustering_id is not None:
+                if overlay_id is not None:
                     remove.clicked.connect(
-                        lambda: layer_list.removeClusteringRequested.emit(clustering_id)
+                        lambda: layer_list.removeLabelOverlayRequested.emit(overlay_id)
                     )
                 elif comparison_id is not None:
                     remove.clicked.connect(
@@ -564,7 +568,7 @@ class LayerListWidget(ItemTreeWidget):
     presentationChanged = QtCore.Signal()
     removeRequested = QtCore.Signal(object)
     removeComparisonRequested = QtCore.Signal(object)
-    removeClusteringRequested = QtCore.Signal(object)
+    removeLabelOverlayRequested = QtCore.Signal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -619,7 +623,7 @@ class LayerListWidget(ItemTreeWidget):
                     for key in (
                         "exhale_reference_ref",
                         "exhale_comparison_id",
-                        "exhale_clustering_id",
+                        "exhale_label_overlay_id",
                     )
                 )
                 for layer in self.helper.user_layers()

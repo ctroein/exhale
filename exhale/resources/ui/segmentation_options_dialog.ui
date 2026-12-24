@@ -133,6 +133,17 @@
      </widget>
      <widget class="QWidget" name="cellpose3Page">
       <layout class="QFormLayout" name="cellpose3PageLayout">
+       <item row="3" column="0">
+        <widget class="QLabel" name="cellpose3CheckpointLabel">
+         <property name="text"><string>Checkpoint</string></property>
+        </widget>
+       </item>
+       <item row="3" column="1">
+        <widget class="QComboBox" name="cellpose3Checkpoint">
+         <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+         <property name="minimumContentsLength"><number>18</number></property>
+        </widget>
+       </item>
        <item row="0" column="0">
         <widget class="QLabel" name="cellpose3MinSizeLabel">
          <property name="text">

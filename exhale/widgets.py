@@ -44,12 +44,127 @@ class IconToolButton(QtWidgets.QToolButton):
         self.setIconSize(QtCore.QSize(extent, extent))
 
 
+class PlotControls(QtCore.QObject):
+    """Overlay actions, ordered from the right edge of a canvas or plot view inward."""
+
+    IDLE_FRAME_OPACITY = 0.60
+
+    def __init__(self, canvas, *buttons, view=None):
+        super().__init__(canvas)
+        self.canvas = canvas
+        self.view = view
+        self.buttons = buttons
+        host = canvas.viewport() if view is not None else canvas
+        for button in buttons:
+            button.setParent(host)
+            button.setAutoRaise(False)
+            button.setFocusPolicy(QtCore.Qt.StrongFocus)
+            button.installEventFilter(self)
+            button.show()
+        host.installEventFilter(self)
+        if view is not None:
+            view.sigResized.connect(self.place)
+        self.place()
+
+    def place(self):
+        corner = (
+            self.canvas.mapFromScene(self.view.sceneBoundingRect().topRight())
+            if self.view is not None
+            else QtCore.QPoint(self.canvas.width(), 0)
+        )
+        right = corner.x() - 6
+        for button in self.buttons:
+            button.adjustSize()
+            right -= button.width()
+            button.move(right, corner.y() + 6)
+            button.raise_()
+            right -= 4
+
+    def _paint_button(self, button):
+        """Draw the native frame independently of the centered, opaque icon."""
+        option = QtWidgets.QStyleOptionToolButton()
+        button.initStyleOption(option)
+        icon = button.icon()
+        option.icon = QtGui.QIcon()
+        option.text = ""
+        painter = QtGui.QPainter(button)
+        try:
+            if not (button.underMouse() or button.hasFocus() or button.isDown()):
+                painter.setOpacity(self.IDLE_FRAME_OPACITY)
+            button.style().drawComplexControl(
+                QtWidgets.QStyle.CC_ToolButton, option, painter, button
+            )
+            painter.setOpacity(1)
+            # Match parity so the two margins are equal on integer pixel grids.
+            side = min(button.width(), button.height())
+            extent = min(side, button.iconSize().width())
+            extent += (side - extent) % 2
+            rect = QtCore.QRect(0, 0, extent, extent)
+            rect.moveCenter(button.rect().center())
+            mode = QtGui.QIcon.Normal if button.isEnabled() else QtGui.QIcon.Disabled
+            icon.paint(painter, rect, QtCore.Qt.AlignCenter, mode)
+        finally:
+            painter.end()
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if watched in self.buttons:
+            if kind == QtCore.QEvent.Paint:
+                self._paint_button(watched)
+                return True
+            if kind in (
+                QtCore.QEvent.Enter,
+                QtCore.QEvent.Leave,
+                QtCore.QEvent.FocusIn,
+                QtCore.QEvent.FocusOut,
+            ):
+                watched.update()
+            elif kind in (QtCore.QEvent.FontChange, QtCore.QEvent.StyleChange):
+                self.place()
+        elif kind in (QtCore.QEvent.Resize, QtCore.QEvent.Show):
+            self.place()
+        return False
+
+
 class ContentDoubleSpinBox(QtWidgets.QDoubleSpinBox):
     """Keep Qt's range-, precision- and font-based width instead of expanding in layouts."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setSizePolicy(QtWidgets.QSizePolicy.Policy.Fixed, QtWidgets.QSizePolicy.Policy.Fixed)
+
+
+class ResultTableView(QtWidgets.QTableView):
+    """Support spreadsheet-style copying, including in dialogs without an Edit menu."""
+
+    def keyPressEvent(self, event):
+        if event.matches(QtGui.QKeySequence.StandardKey.Copy):
+            self.copy()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def copy(self):
+        """Include headings for complete columns unless copying a single cell."""
+        cells = {}
+        columns = set()
+        selection = self.selectedIndexes()
+        for index in selection:
+            # UserRole retains numeric precision independently of display rounding.
+            value = index.data(QtCore.Qt.UserRole)
+            cells.setdefault(index.row(), {})[index.column()] = "" if value is None else str(value)
+            columns.add(index.column())
+        if not cells:
+            return
+        ordered = sorted(columns)
+        text = "\n".join(
+            "\t".join(cells[row].get(column, "") for column in ordered) for row in sorted(cells)
+        )
+        model = self.model()
+        if len(selection) > 1 and len(selection) == model.rowCount() * len(ordered):
+            headings = (str(model.headerData(column, QtCore.Qt.Horizontal)) for column in ordered)
+            text = "\t".join(headings) + "\n" + text
+        QtWidgets.QApplication.clipboard().setText(text)
 
 
 class ItemTreeWidget(QtWidgets.QTreeWidget):

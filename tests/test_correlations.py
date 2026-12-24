@@ -1,12 +1,15 @@
 """Tests for correlation calculations independent of the Qt interface."""
 
 import numpy as np
+import pytest
 
 from exhale.analysis.correlations import (
     DensityGrid,
+    block_shuffle_test,
     correlation_matrix,
     density_grid,
     interpolated_density,
+    manders_matrix,
     sample_similarity_matrix,
 )
 from exhale.analysis.matrixplots import (
@@ -21,7 +24,7 @@ from exhale.analysis.matrixplots import (
     matrix_text_layout,
     use_dark_text,
 )
-from exhale.data.plotsettings import MATRIX_PALETTE_KEYS
+from exhale.data.plotsettings import MATRIX_PALETTE_KEYS, CorrelationMethod
 
 
 def test_correlation_matrix_plot_spec_preserves_data_and_presentation():
@@ -218,6 +221,61 @@ def test_constant_input_produces_nan():
     assert np.isnan(result.values[0, 0])
     assert np.isnan(result.values[0, 1])
     assert result.counts[0, 1] == 4
+
+
+def test_spearman_uses_average_ranks_and_pairwise_finite_pixels():
+    first = np.array([-4, -4, 9, 20], dtype=float)
+    second = np.array([3, 5, 1, 1], dtype=float)
+    complete = correlation_matrix(
+        (first, second), ("A", "B"), ("a", "b"), method=CorrelationMethod.SPEARMAN
+    )
+    expected = -8.0 / 9.0
+    np.testing.assert_allclose(complete.values, [[1.0, expected], [expected, 1.0]])
+
+    second[2] = np.nan
+    incomplete = correlation_matrix(
+        (first, second, np.ones(4)),
+        ("A", "B", "Constant"),
+        ("a", "b", "constant"),
+        method=CorrelationMethod.SPEARMAN,
+    )
+    np.testing.assert_allclose(incomplete.values[0, :2], (1.0, -np.sqrt(3) / 2))
+    np.testing.assert_array_equal(incomplete.counts[:2, :2], [[4, 3], [3, 3]])
+    assert np.isnan(incomplete.values[2]).all()
+
+
+def test_split_matrix_uses_pearson_above_spearman_below_and_a_blank_diagonal():
+    arrays = (np.array([0, 1, 2, 3, np.nan]), np.array([0, 1, 2, 30, 200]))
+    result = correlation_matrix(arrays, ("A", "B"), ("a", "b"), method=CorrelationMethod.SPLIT)
+
+    expected_pearson = np.corrcoef(arrays[0][:4], arrays[1][:4])[0, 1]
+    np.testing.assert_allclose(result.values, [[np.nan, expected_pearson], [1.0, np.nan]])
+    np.testing.assert_array_equal(result.counts, [[0, 4], [4, 0]])
+    assert result.method is CorrelationMethod.SPLIT
+
+
+def test_manders_uses_row_signal_and_column_presence_within_the_region():
+    first = np.array([[1.0, 3.0, -5.0, 100.0]])
+    second = np.array([[6.0, 2.0, 8.0, np.nan]])
+    masks = (np.array([[2, 0, 0, 0]]), np.array([[0, 3, 3, 0]]))
+    region = np.array([[True, True, True, False]])
+    result = manders_matrix((first, second), masks, ("A", "B"), ("a", "b"), region_mask=region)
+    np.testing.assert_allclose(result.values, [[0.25, 0.75], [0.375, 0.625]])
+    np.testing.assert_array_equal(result.counts, np.full((2, 2), 3))
+
+
+def test_block_shuffle_uses_complete_finite_blocks_and_a_repeatable_null():
+    rng = np.random.default_rng(42)
+    first = rng.normal(size=(11, 9))
+    second = first.copy()
+    second[0, 0] = np.nan
+    result = block_shuffle_test(first, second, 2)
+    assert result.blocks == 19
+    assert result.correlation == pytest.approx(1.0)
+    assert result.p_value == 0.005
+    assert block_shuffle_test(first, second, 2) == result
+    with pytest.raises(ValueError, match="at least four complete blocks"):
+        block_shuffle_test(first, second, 8)
 
 
 def test_sample_similarities_use_aligned_upper_triangles():

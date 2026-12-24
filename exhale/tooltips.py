@@ -13,6 +13,8 @@ MAIN_WINDOW_TABS = {
 }
 
 CORRELATION_TABS = {
+    "regionMeasurementsTab": "Measure element abundance in reviewed nuclei and surrounding rings.",
+    "elementPcaTab": "Explore element loadings and where each principal component appears.",
     "elementCorrelationTab": "Pairwise correlations between element maps in a sample.",
     "elementScatterTab": "Compare intensities between two elements in a sample.",
     "sampleSimilarityTab": (
@@ -23,6 +25,17 @@ CORRELATION_TABS = {
     ),
 }
 
+_REGION_RING = (
+    "Measure a ring outside each nucleus, up to this distance in pixels.\n"
+    "Each pixel belongs to the nearest nucleus. Set to zero for nuclei only."
+)
+_REGION_ANNOTATION = (
+    "Assign each nucleus the annotation label covering the most pixels.\n"
+    "Ties leave the label blank. Rings inherit the nucleus’s label."
+)
+
+_EXPORT_VIEW = "Export the visible image and layers as PDF, PNG or SVG."
+
 MAIN_WINDOW = {
     "dataRootLabel": "Common source-data directory used to shorten displayed file paths.",
     "resolutionValue": "Physical size represented by one image pixel; used when drawing scale bars.",
@@ -31,7 +44,7 @@ MAIN_WINDOW = {
     "sampleTree": "Drop source files here to add samples, or select a sample to edit its settings.",
     "addSampleFilesButton": "Add source files to the selected sample.",
     "removeButton": (
-        "Remove the selected sample or file from the project. Files on disk are not deleted."
+        "Remove selected samples and files from the project (Delete). Files on disk are kept."
     ),
     "sampleElementsHelp": "How project defaults and sample element choices work.",
     "projectElementsHelp": "How project defaults and sample element choices work.",
@@ -74,12 +87,7 @@ MAIN_WINDOW = {
     "analysisRestoreMask": "Restore the last mask removed from this sample.",
     "analysisReviewedForTraining": "Mark this mask as reviewed for training and analysis.",
     "analysisKeepMask": "Protect this mask from automatic history cleanup.",
-    "analysisReferenceCombo": "Element map to add to the viewer.",
-    "analysisAddReference": "Add the selected element map as a layer.",
-    "analysisComparisonCombo": "Saved mask to add as a comparison layer.",
-    "analysisClusteringCombo": "Saved element clustering to add as a layer.",
-    "analysisAddClustering": "Add the selected clustering as a layer.",
-    "analysisAddComparison": "Add the selected mask as a comparison layer.",
+    "analysisAddLayer": "Add an element map, saved mask, clustering result or annotation to the viewer.",
     "analysisAbort": "Stop after the current inference call and cancel remaining batch samples.",
     "analysisBatch": "Choose samples to segment with the current method and options.",
     "analysisRun": "Run segmentation for this sample.",
@@ -105,31 +113,72 @@ MAIN_WINDOW = {
     "analysisMinimumArea": "Remove segments smaller than this area, in pixels.",
     "analysisExpansion": "Expand (+) or shrink (−) segment boundaries before area filtering.",
     "clusteringSampleComboBox": "Select the sample whose element maps are clustered.",
-    "clusteringOptions": "Configure clustering across the project.",
-    "clusteringUseForAnalysis": "Use this method’s results for segmentation layers and Cluster distances.",
+    "clusteringUseForAnalysis": "Use this clustering method for analysis across all samples.",
     "clusteringRemove": "Delete results and settings for this method across all samples.",
     "clusteringRun": "Cluster all enabled element maps in this sample.",
     "clusteringMethodCombo": "Method to view, configure and run. The checkmark identifies the method used for analysis.",
-    "clusteringBatch": "Choose samples to cluster with the current method and options.",
-    "clusteringAbort": "Stop clustering and cancel remaining batch samples.",
+    "clusteringBatch": "Cluster enabled element maps across all samples.",
+    "clusteringAbort": "Stop clustering and keep completed samples.",
     "clusteringElementCombo": "Element map and clusters to display.",
     "clusteringMapVisible": "Show the transformed element map.",
     "clusteringClustersVisible": "Show this element’s clusters.",
     "clusteringOpacity": "Opacity of the cluster overlay.",
-    "clusteringExport": "Export all element maps, cluster labels and measurements for the selected sample and the selected method.",
-    "clusteringSaveView": "Save current view",
+    "clusteringExport": (
+        "Export cluster label TIFFs and measurement CSVs for all elements "
+        "in the selected sample and clustering method."
+    ),
+    "clusteringLowPercentile": "Intensity percentile for candidate cluster pixels.",
+    "clusteringHighPercentile": "Intensity percentile for the seeds that retain connected candidates.",
+    "clusteringTexturePercentile": "Percentile cutoff for relative local contrast.",
+    "clusteringTextureSigma": "Gaussian sigma used to measure contrast. Intensity thresholds use the raw map.",
+    "clusteringHistogramBins": "Number of intensity histogram bins used to choose the cutoff.",
+    "clusteringMorphology": "Compare cluster size and shape across elements in this result.",
+    "clusteringSaveView": _EXPORT_VIEW,
     "clusteringFit": "Fit image to view",
-    "analysisSaveView": "Save current view",
+    "analysisSaveView": _EXPORT_VIEW,
     "analysisFit": "Fit image to view",
     "showElementCorrelationValues": "Show correlation coefficients inside matrix cells.",
+    "elementCorrelationMethod": (
+        "Pearson measures linear association. Spearman uses pixel ranks.\n"
+        "Split shows Pearson above the diagonal and Spearman below.\n"
+        "Manders shows the fraction of positive signal in the row element "
+        "that lies within the column element’s clusters."
+    ),
+    "clusterDistanceRadius": "Maximum distance between two cluster centroids, in image pixels.",
+    "regionRingLabel": _REGION_RING,
+    "regionRingWidth": _REGION_RING,
+    "regionAnnotationLabel": _REGION_ANNOTATION,
+    "regionAnnotation": _REGION_ANNOTATION,
+    "regionCountClusters": (
+        "Use the clustering method marked for analysis.\n"
+        "Count each cluster once in every region it overlaps.\n"
+        "Also report the number of cluster pixels in each region and their mean abundance."
+    ),
+    "regionExport": "Export all measured regions and elements for this sample as CSV.",
+    "elementCorrelationRegion": (
+        "Restrict the analysis to the full map, the union of selected elements’ clusters, "
+        "or nuclei from the mask marked as reviewed."
+    ),
+    "elementScatterRegion": "Use the full map, clusters of all selected elements, or reviewed nuclei.",
+    "elementScatterTrend": "Fit a straight line to Y as a function of X using all finite pixel pairs.",
+    "elementScatterBlockTest": (
+        "Test for positive Pearson association across the full maps. "
+        "Shuffle complete blocks of the second element 199 times using a fixed seed."
+    ),
+    "elementScatterBlockSize": "Width and height of each block in pixels.",
+    "elementCorrelationMasks": (
+        "Compare where elements form clusters using the method marked for analysis. "
+        "Pearson and Spearman coincide for binary masks."
+    ),
     "elementCorrelationPalette": "Choose the color scale used for correlation values.",
     "copyElementCorrelationTable": "Copy the correlation matrix as tab-separated text.",
-    "saveElementCorrelationPlot": "Save the current plot as a PNG or SVG image.",
+    "saveElementCorrelationPlot": "Export the current matrix as PDF, PNG or SVG.",
     "elementScatterBins": (
         "Number of bins along each axis; the two-dimensional grid contains this number squared "
         "of cells. Higher values refine the smoothed density estimate."
     ),
-    "saveElementScatterPlot": "Save the current plot as a PNG or SVG image.",
+    "saveElementScatterPlot": "Export the scatter plot as PDF, PNG or SVG.",
+    "pcaExportScree": "Export the scree plot as PDF, PNG or SVG.",
     "sampleSimilaritySamples": (
         "Select at least two samples. Only active elements common to every selection are compared."
     ),
@@ -139,8 +188,14 @@ MAIN_WINDOW = {
     ),
     "showSampleSimilarityValues": "Show correlation coefficients inside matrix cells.",
     "sampleSimilarityPalette": "Choose the color scale used for correlation values.",
+    "sampleSimilarityCohort": "Summarize element pairs or compare the selected samples and groups.",
+    "pcaExportMap": "Export the component values as a floating-point TIFF image.",
+    "pcaUseMasks": "Use cluster presence from the clustering method marked for analysis.",
+    "pcaScale": "Divide each map by its standard deviation. Constant maps use a scale of one.",
+    "pcaCenter": "Subtract each map’s mean before fitting. With centering off, the origin is zero.",
+    "pcaComponentStats": "Moran’s I measures spatial autocorrelation between horizontal and vertical neighbours.",
     "copySampleSimilarityTable": "Copy the correlation matrix as tab-separated text.",
-    "saveSampleSimilarityPlot": "Save the current plot as a PNG or SVG image.",
+    "saveSampleSimilarityPlot": "Export the current matrix as PDF, PNG or SVG.",
     "showClusterDistanceValues": "Show distances, normalized distances or null-model percentiles inside matrix cells.",
     "clusterDistanceSecondary": "Show the spread of observed nearest-cluster distances.",
     "clusterDistanceValue": (
@@ -150,36 +205,61 @@ MAIN_WINDOW = {
     ),
     "clusterDistancePalette": "Choose the sequential color scale used for distances.",
     "copyClusterDistanceTable": "Copy the directed distance matrix as tab-separated text.",
-    "saveClusterDistancePlot": "Save the current matrix as PDF, PNG or SVG.",
+    "saveClusterDistancePlot": "Export the current matrix as PDF, PNG or SVG.",
+}
+
+COHORT_DIALOG = {
+    "cohortGroups": "Give samples a group name. Leave a group blank to exclude that sample from the group comparison.",
+    "cohortSaveGroups": "Store these group assignments in the project.",
+    "cohortSummary": "Summarize each element pair across the selected samples.",
+    "cohortCompare": (
+        "Compare two groups with a two-sided Mann–Whitney U test and Benjamini–Hochberg "
+        "adjustment across tested pairs. Each sample is one independent observation."
+    ),
+    "cohortMantel": "Compare the samples’ correlation patterns by permuting element identities.",
+}
+
+CLUSTER_MORPHOLOGY_DIALOG = {
+    "morphologyClusters": "Select a cluster to locate it on the map.",
+    "morphologyExport": "Export one CSV with clusters for all elements of this sample and method.",
+}
+
+_ECCENTRICITY_HELP = "0 is circular. Values near 1 indicate an elongated cluster."
+_SOLIDITY_HELP = "Fraction of the cluster’s convex hull occupied by its pixels."
+MORPHOLOGY_SUMMARY_COLUMNS = {
+    "Middle 50% (px²)": "Range from the 25th to the 75th percentile of cluster area.",
+    "Median eccentricity": _ECCENTRICITY_HELP,
+    "Median solidity": _SOLIDITY_HELP,
+}
+MORPHOLOGY_CLUSTER_COLUMNS = {
+    "Eccentricity": _ECCENTRICITY_HELP,
+    "Solidity": _SOLIDITY_HELP,
+    "Nuclei": "Fraction of cluster pixels inside nuclei.",
+    "Perinuclear": "Fraction of cluster pixels in the rings outside nuclei.",
+    "Extracellular": "Fraction of cluster pixels outside both nuclei and rings.",
+}
+
+PROJECT_SCALE_BAR = (
+    "Set visibility for this plot type. Position and colors are shared across the project."
+)
+IMAGE_SCALE_BAR = "Labels and scale bar"
+SCALE_BAR_CONTROLS = {
+    "barColor": "Choose the color of the scale bar and its label.",
+    "backgroundColor": "Choose the color behind the scale bar and its label.",
+    "position": "Choose the corner for the scale bar.",
 }
 
 IMAGE_SETTINGS_DIALOG = {
-    "composeScalebarColor": "Choose the scale-bar color.",
-    "composeScalebarBgColor": "Choose the scale-bar background color.",
     "composePanelLabelColor": "Choose the panel-label color.",
     "composeElementLabelsColored": "Color each element label using that element's image color.",
-    "composeDPI": "Raster resolution used when exporting the composed image to PDF.",
-    "applyProjectDefaults": "Replace this image's presentation settings with the project defaults.",
-    "useAsProjectDefaults": (
-        "Use this image's presentation settings as defaults for new images in this project."
-    ),
+    "labelSize": "Size of all labels at the current preview width. The size scales with the figure.",
 }
 
-ANALYSIS_SETTINGS_DIALOG = {
-    "clusterMinK": "Range of intensity-class counts considered for each element map.",
-    "clusterMaxK": "Range of intensity-class counts considered for each element map.",
-}
-
-ABUNDANCE_CLUSTERING_OPTIONS_DIALOG = {
-    "restoreAuto": "Restore automatically estimated cutoffs for every sample and element.",
-    "minClusterSize": "Minimum number of above-cutoff pixels retained as one cluster.",
-    "linkRadius": "Maximum distance between linked pixels.",
-    "cutoffScale": "Multiple used when an Auto estimate is unavailable.",
-    "prominence": "Merge peaks whose abundance prominence is below this multiple of s.\nLarger values merge more groups.",
-    "thresholdTable": (
-        "Rows are samples; columns are elements. Clear Auto to set a manual cutoff multiple."
+CELLPOSE3_TRAINING_DIALOG = {
+    "baseCheckpoint": (
+        "Starting weights for this training run. Choose the distributed model, "
+        "a previous run in this project, or another Cellpose 3 checkpoint."
     ),
-    "cutoffDetails": "Calculation details for this sample. Select text to copy it.",
 }
 
 SEGMENTATION_OPTIONS_DIALOG = {
@@ -189,6 +269,7 @@ SEGMENTATION_OPTIONS_DIALOG = {
     "nmsThreshold": "Higher values allow more overlap between accepted StarDist nuclei.",
     "cellposeMinSize": "Discard Cellpose nuclei smaller than this many pixels.",
     "cellpose3MinSize": "Discard Cellpose nuclei smaller than this many pixels.",
+    "cellpose3Checkpoint": "Model used for both single-sample and batch Cellpose 3 runs in this project.",
     "flowThreshold": "Reject masks whose flow error exceeds this threshold.",
     "cellpose3FlowThreshold": "Reject masks whose flow error exceeds this threshold.",
     "cellprobThreshold": "Lower values include more pixels in predicted masks.",
@@ -213,6 +294,7 @@ SETTINGS_DIALOG = {
     ),
 }
 
+PCA_SCREENSHOT = "Export the full component plot as PDF, PNG or SVG"
 SCATTER_FIT = "Fit the data to the plot area"
 
 IMAGE_CANVAS_FIT = "Fit the full image (Home)"

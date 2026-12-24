@@ -1,21 +1,25 @@
 """Method-based clustering queues and a two-overlay, single-element viewer."""
 
 from copy import copy, deepcopy
-from dataclasses import replace
 from time import strftime
 
 from qtpy import QtCore, QtGui, QtWidgets
 
 from .. import icons
-from ..data.clustering import DEFAULT_CLUSTERING_METHOD, clustering_job
+from ..data.clustering import (
+    CLUSTERING_OPTION_DEFAULTS,
+    DEFAULT_CLUSTERING_METHOD,
+    TEXTURE_HYSTERESIS_METHOD,
+    clustering_job,
+)
 from ..data.projectdata import SegmentationLayerSettings
 from ..data.source_refs import SourceUnavailableError
-from ..project.projectmanager import EXPORT_DIRECTORY_SETTING
 from ..tooltips import CLUSTERING_BLENDING
-from .clustering_abundance import abundance_statistics
+from .cluster_morphology_dialog import ClusterMorphologyDialog
 from .clusteringbatch import ClusteringBatchWorker
-from .clusteringmethods import CLUSTERING_METHODS, clustering_method
+from .clusteringmethods import CLUSTERING_METHODS, RUNNABLE_METHODS
 from .layerwidgets import LayerColorEditor
+from .napari_export import ViewerControls, export_napari_view
 
 
 class ClusteringController(QtCore.QObject):
@@ -31,57 +35,58 @@ class ClusteringController(QtCore.QObject):
         self._generation = 0
         self._preview_settings = {}
         self._display_settings = None
-        self._pending = None
-        self._live = None
-        self._live_failed = None
-        self._cutoff_timer = QtCore.QTimer(self)
-        self._cutoff_timer.setSingleShot(True)
-        self._cutoff_timer.setInterval(250)
-        self._cutoff_timer.timeout.connect(self._start_pending)
-        self._dialogs = {}
-        self._configuring_options = False
-        for method in CLUSTERING_METHODS:
-            window.clusteringMethodCombo.addItem(method.name, method.method_id)
-        page = window.clusteringIntensityOptions
-        page.clusterMinK, page.clusterMaxK = window.clusterMinK, window.clusterMaxK
-        self._dialogs[DEFAULT_CLUSTERING_METHOD] = page
-        window.clusterMinK.valueChanged.connect(self._options_changed)
-        window.clusterMaxK.valueChanged.connect(self._options_changed)
+        self._morphology_dialog = None
+        self._morphology_cache = {}
+        self._morphology_marker = None
+        self._refresh_method_choices()
         window.clusteringMinimum.valueChanged.connect(self._minimum_changed)
-        self.dialog = self._dialogs.get(self.current_method_id())
+        self._option_widgets = {
+            "low_percentile": window.clusteringLowPercentile,
+            "high_percentile": window.clusteringHighPercentile,
+            "texture_percentile": window.clusteringTexturePercentile,
+            "texture_sigma": window.clusteringTextureSigma,
+            "histogram_bins": window.clusteringHistogramBins,
+        }
+        for widget in self._option_widgets.values():
+            widget.valueChanged.connect(self._method_options_changed)
         self.color_editor = LayerColorEditor(parent=window.clusteringColorHost)
         window.clusteringColorLayout.addWidget(self.color_editor.color_button)
         self.color_editor.changed.connect(self._presentation_changed)
         self.map_color_editor = LayerColorEditor(parent=window.clusteringMapColorHost)
         window.clusteringMapColorLayout.addWidget(self.map_color_editor.color_button)
         self.map_color_editor.changed.connect(self._presentation_changed)
-        window.clusteringNapariWidget.installEventFilter(self)
+        self.view_controls = ViewerControls(
+            window, window.clusteringNapariWidget, window.clusteringFit, window.clusteringSaveView, "element-clusters"
+        )
         window.clusteringSampleComboBox.currentIndexChanged.connect(self.sample_changed)
         window.clusteringMethodCombo.currentIndexChanged.connect(self.method_changed)
         window.clusteringUseForAnalysis.clicked.connect(self._select_for_analysis)
-        window.clusteringElementCombo.currentIndexChanged.connect(self._selection_changed)
-        window.clusteringAuto.toggled.connect(self._queue_cutoff)
-        window.clusteringCutoff.valueChanged.connect(self._queue_cutoff)
+        window.clusteringElementCombo.currentIndexChanged.connect(self._element_changed)
         window.clusteringMapVisible.toggled.connect(self._visibility_changed)
         window.clusteringClustersVisible.toggled.connect(self._visibility_changed)
         window.clusteringOpacity.valueChanged.connect(self._opacity_changed)
         window.clusteringBlending.clicked.connect(self._blending_changed)
-        window.clusteringOptions.clicked.connect(self.show_options)
         window.clusteringRemove.clicked.connect(self.remove_result)
         window.clusteringRun.clicked.connect(self.run)
         window.clusteringBatch.clicked.connect(self.run_batch)
         window.clusteringAbort.clicked.connect(self.abort)
         window.clusteringExport.clicked.connect(self.export_results)
+        window.clusteringMorphology.clicked.connect(self.show_morphology)
         window.clusteringSaveView.clicked.connect(self.save_current_view)
         window.clusteringFit.clicked.connect(self.fit_view)
         window.channelsChanged.connect(self.refresh_samples)
+        window.clusteringResultsChanged.connect(self.refresh_analysis_marker)
+        window.clusteringResultsChanged.connect(self._prune_morphology_cache)
+        window.segmentationResultsChanged.connect(self._morphology_regions_changed)
+        window.regionRingWidthChanged.connect(self._morphology_regions_changed)
         window.tabWidget.currentChanged.connect(self._tab_changed)
+        window.clusteringMorphology.setEnabled(False)
         self.set_busy(False)
 
     def _select_for_analysis(self):
         project = self.window.project_data
         project.analysis_clustering_method = self.current_method_id()
-        self.refresh_analysis_marker()
+        self._reset_progress()
         self.window.project_state_manager.project_changed()
         self.window.clusteringResultsChanged.emit()
 
@@ -91,129 +96,86 @@ class ClusteringController(QtCore.QObject):
         for index in range(selector.count()):
             selector.setItemIcon(
                 index,
-                icons.icon(icons.IconName.CHECKBOX_MARKED)
+                icons.icon(icons.IconName.CHECKMARK)
                 if selector.itemData(index) == selected
                 else QtGui.QIcon(),
             )
         self.window.clusteringUseForAnalysis.setEnabled(
-            self.worker is None and self.current_method_id() != selected
+            self.worker is None
+            and self.current_method_id() != selected
+            and self._method_result_count() > 0
         )
+
+    def _refresh_method_choices(self):
+        project = self.window.project_data
+        selector = self.window.clusteringMethodCombo
+        with QtCore.QSignalBlocker(selector):
+            selector.clear()
+            for method in CLUSTERING_METHODS:
+                selector.addItem(method.name, method.method_id)
+            index = selector.findData(project.clustering_method)
+            selector.setCurrentIndex(
+                index if index >= 0 else selector.findData(DEFAULT_CLUSTERING_METHOD)
+            )
 
     def _configure_options(self):
-        """Load editable project configuration, independently of the result being viewed."""
-        self._configuring_options = True
-        try:
-            method_id = self.current_method_id()
-            if method_id == DEFAULT_CLUSTERING_METHOD:
-                clustering_method(method_id).restore_options(
-                    self._dialogs[method_id], self.window.project_data.clustering_settings.intensity
-                )
-            else:
-                settings = self.window.project_data.clustering_settings
-                self.window.clusteringMinimum.setValue(
-                    settings.parameters(None, method_id).method_options["min_cluster_size"]
-                )
-            self.window.clusteringOptionsStack.setCurrentIndex(
-                0 if method_id == DEFAULT_CLUSTERING_METHOD else 1
+        method = self.current_method_id()
+        available = method in RUNNABLE_METHODS
+        window = self.window
+        window.clusteringMinimumLabel.setVisible(available)
+        window.clusteringMinimum.setVisible(available)
+        texture = method == TEXTURE_HYSTERESIS_METHOD
+        window.clusteringTextureOptions.setVisible(texture)
+        window.clusteringHistogramOptions.setVisible(available and not texture)
+        if available:
+            parameters = CLUSTERING_OPTION_DEFAULTS[method] | (
+                window.project_data.clustering_settings.parameters(method).method_options
             )
-            self.window.clusteringOptions.setVisible(method_id != DEFAULT_CLUSTERING_METHOD)
-        finally:
-            self._configuring_options = False
+            with QtCore.QSignalBlocker(window.clusteringMinimum):
+                window.clusteringMinimum.setValue(parameters["min_cluster_size"])
+            for name in CLUSTERING_OPTION_DEFAULTS[method]:
+                with QtCore.QSignalBlocker(self._option_widgets[name]):
+                    self._option_widgets[name].setValue(parameters[name])
+        self._update_run_controls()
 
-    def _minimum_changed(self):
-        if self._configuring_options or self.current_method_id() == DEFAULT_CLUSTERING_METHOD:
+    def _method_options_changed(self):
+        method = self.current_method_id()
+        if method not in RUNNABLE_METHODS:
             return
-        self.window.project_data.clustering_settings.minimum_sizes[self.current_method_id()] = (
-            self.window.clusteringMinimum.value()
-        )
-        self._options_changed()
-        self._selection_changed()
-
-    def _options_changed(self):
-        if self._configuring_options:
-            return
-        if self.current_method_id() == DEFAULT_CLUSTERING_METHOD:
-            try:
-                parameters = clustering_method(self.current_method_id()).parameters(self.dialog)
-            except ValueError:
-                return
-            settings = self.window.project_data.clustering_settings
-            if settings.intensity != parameters:
-                settings.intensity = parameters
-                self._clear_method_results(self.current_method_id())
-                self.window.clusteringResultsChanged.emit()
+        overrides = {
+            name: widget.value()
+            for name, widget in self._option_widgets.items()
+            if name in CLUSTERING_OPTION_DEFAULTS[method]
+            and widget.value() != CLUSTERING_OPTION_DEFAULTS[method][name]
+        }
+        settings = self.window.project_data.clustering_settings.method_options
+        if overrides:
+            settings[method] = overrides
+        else:
+            settings.pop(method, None)
         self.window.project_state_manager.project_changed()
+        self._reset_progress()
+        self._update_run_controls()
         self.show_result()
 
-    def show_options(self):
+    def _minimum_changed(self):
         method = self.current_method_id()
-        project = self.window.project_data
-        settings = project.clustering_settings
-        draft = copy(project)
-        draft.clustering_settings = deepcopy(settings)
-        draft.clustering_settings.cutoffs = {
-            sample_id: settings.parameters(sample_id, method).method_options["cutoff_scales"]
-            for sample_id in project.samples
-        }
-        original = deepcopy(draft.clustering_settings.cutoffs)
-        draft.clustering_settings.abundance = deepcopy(
-            settings.parameters(None, method).method_options
-        )
-        dialog = clustering_method(method).create_options(self.window)
-        for control in (
-            dialog.minClusterSize,
-            dialog.linkRadius,
-            dialog.cutoffScale,
-            dialog.prominence,
-        ):
-            dialog.settingsLayout.setRowVisible(control, False)
-        dialog.buttonBox.setStandardButtons(
-            QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel
-        )
-        dialog.buttonBox.button(QtWidgets.QDialogButtonBox.Ok).setText("Apply")
-        dialog.buttonBox.accepted.connect(dialog.accept)
-        dialog.buttonBox.rejected.connect(dialog.reject)
-        dialog.setWindowTitle(f"Edit cutoffs — {clustering_method(method).name}")
-        dialog.set_context(draft, self._sample())
-        accepted = dialog.exec() == QtWidgets.QDialog.Accepted
-        dialog.stop_estimates()
-        dialog.deleteLater()
-        if accepted:
-            edited = draft.clustering_settings.cutoffs
-            for sample_id in original.keys() | edited.keys():
-                before, after = original.get(sample_id, {}), edited.get(sample_id, {})
-                for key in before.keys() | after.keys():
-                    if before.get(key) != after.get(key):
-                        settings.method_cutoffs.setdefault(method, {}).setdefault(sample_id, {})[
-                            key
-                        ] = after.get(key)
-            minimum = draft.clustering_settings.abundance["min_cluster_size"]
-            if minimum != settings.parameters(None, method).method_options["min_cluster_size"]:
-                settings.minimum_sizes[method] = minimum
-            self._options_changed()
-            self._configure_options()
-            self._selection_changed()
-
-    def _method_results(self, method=None):
-        method = method or self.current_method_id()
-        return [
-            results[method]
-            for results in self.window.project_data.clustering_results.values()
-            if method in results
-        ]
-
-    def _clear_method_results(self, method=None):
-        results = self.window.project_data.clustering_results
-        for result in self._method_results(method):
-            self._preview_settings[(result.sample_id, result.method_id)] = deepcopy(
-                result.layer_settings
+        if method in RUNNABLE_METHODS:
+            self.window.project_data.clustering_settings.minimum_sizes[method] = (
+                self.window.clusteringMinimum.value()
             )
-            results[result.sample_id].pop(result.method_id)
-            if not results[result.sample_id]:
-                del results[result.sample_id]
+            self.window.project_state_manager.project_changed()
+            self._reset_progress()
+            self.show_result()
+
+    def _method_result_count(self):
+        method = self.current_method_id()
+        return sum(
+            method in results for results in self.window.project_data.clustering_results.values()
+        )
 
     def remove_result(self):
-        count = len(self._method_results())
+        count = self._method_result_count()
         if not count or self.worker is not None:
             return
         method = self.window.clusteringMethodCombo.currentText()
@@ -230,18 +192,13 @@ class ClusteringController(QtCore.QObject):
         ):
             return
         method_id = self.current_method_id()
-        if self._pending is not None and self._pending[0][0] == method_id:
-            self._pending = None
-            self._cutoff_timer.stop()
-        self._live_failed = None
-        self._clear_method_results()
-        self.window.project_data.clustering_settings.reset_method(method_id)
+        self.window.project_data.remove_clustering_method(method_id)
         self._preview_settings = {
             key: value for key, value in self._preview_settings.items() if key[1] != method_id
         }
         self._display_settings = None
         self._configure_options()
-        self._update_cutoff(reset=True)
+        self._reset_progress()
         self.window.project_state_manager.project_changed()
         self.window.clusteringResultsChanged.emit()
         self.show_result()
@@ -259,23 +216,6 @@ class ClusteringController(QtCore.QObject):
             self.window.clusteringSampleComboBox.currentData(), self.current_method_id()
         )
 
-    def eventFilter(self, watched, event):
-        if watched is self.window.clusteringNapariWidget and event.type() in (
-            QtCore.QEvent.Resize,
-            QtCore.QEvent.Show,
-        ):
-            self._place_view_buttons()
-        return super().eventFilter(watched, event)
-
-    def _place_view_buttons(self):
-        right = self.window.clusteringNapariWidget.width() - 6
-        for button in (self.window.clusteringFit, self.window.clusteringSaveView):
-            button.adjustSize()
-            right -= button.width()
-            button.move(right, 6)
-            button.raise_()
-            right -= 4
-
     def _tab_changed(self):
         if self.window.tabWidget.currentWidget() is not self.window.clusteringTab:
             return
@@ -291,18 +231,14 @@ class ClusteringController(QtCore.QObject):
             layout = QtWidgets.QVBoxLayout(self.window.clusteringNapariWidget)
             layout.setContentsMargins(0, 0, 0, 0)
             layout.addWidget(self.naparihelper.qtwidget)
-            self._place_view_buttons()
+            self.view_controls.attach(self.naparihelper)
         self.show_result()
 
     def refresh_samples(self):
         """Restore project method and retain independent sample/element selections."""
         selector = self.window.clusteringSampleComboBox
         selected = selector.currentData()
-        method = self.window.clusteringMethodCombo
-        with QtCore.QSignalBlocker(method):
-            index = method.findData(self.window.project_data.clustering_method)
-            method.setCurrentIndex(max(0, index))
-        self.dialog = self._dialogs.get(self.current_method_id())
+        self._refresh_method_choices()
         self.refresh_analysis_marker()
         with QtCore.QSignalBlocker(selector):
             selector.clear()
@@ -315,8 +251,6 @@ class ClusteringController(QtCore.QObject):
 
     def method_changed(self):
         self.window.project_data.clustering_method = self.current_method_id()
-        self.dialog = self._dialogs.get(self.current_method_id())
-        self._configure_options()
         self.refresh_analysis_marker()
         self.sample_changed()
         self.window.project_state_manager.project_changed()
@@ -326,57 +260,58 @@ class ClusteringController(QtCore.QObject):
         sample = self._sample()
         combo = self.window.clusteringElementCombo
         previous = combo.currentData()
-        channels = (
-            []
-            if sample is None
-            else sorted(
-                sample.effective_channels(self.window.project_data.project_channels).values(),
+        channels = []
+        if sample is not None:
+            effective = sample.effective_channels(self.window.project_data.project_channels)
+            refs = {channel.ref for channel in effective.values()}
+            result = self._result()
+            if result is not None:
+                refs.update(result.element_refs)
+            channels = sorted(
+                (channel for channel in sample.channels.values() if channel.ref in refs),
                 key=lambda channel: (channel.name.casefold(), channel.key.casefold()),
             )
-        )
         with QtCore.QSignalBlocker(combo):
             combo.clear()
             for channel in channels:
                 combo.addItem(channel.name, channel.ref)
             combo.setCurrentIndex(max(0, combo.findData(previous)) if channels else -1)
         self._configure_options()
-        self._selection_changed()
-
-    def _selection_changed(self, *_unused):
-        self._update_cutoff(reset=True)
+        self._reset_progress()
         self.show_result()
-        sample = self._sample()
-        ref = self.window.clusteringElementCombo.currentData()
-        result = self._result()
-        if (
-            sample is not None
-            and ref is not None
-            and result is not None
-            and ref in result.element_refs
-            and self.current_method_id() != DEFAULT_CLUSTERING_METHOD
-            and self._live_failed != self._map_selection()
-        ):
-            key = next(c.key for c in sample.channels.values() if c.ref == ref)
-            parameters = self.window.project_data.clustering_settings.parameters(
-                sample.sample_id, self.current_method_id()
-            )
-            if not self._map_matches(result, parameters, ref, key):
-                self._queue_cutoff()
+
+    def _element_changed(self):
+        self._reset_progress()
+        self.show_result()
 
     def show_result(self, *_unused):
         """Reuse two pooled overlays; element changes leave camera position unchanged."""
-        self.window.clusteringRemove.setEnabled(
-            self.worker is None and bool(self._method_results())
+        result = self._result()
+        self.window.clusteringMorphology.setEnabled(
+            result is not None
+            and any(
+                channel.cluster_labels is not None
+                for channel in result.xrf_sample.elements.values()
+            )
         )
-        self._update_cutoff()
+        dialog = self._morphology_dialog
+        if dialog is not None and dialog.result is not result:
+            dialog.reject()
+        self.window.clusteringRemove.setEnabled(
+            self.worker is None and self._method_result_count() > 0
+        )
         if (
             self.naparihelper is None
             or self.window.tabWidget.currentWidget() is not self.window.clusteringTab
         ):
             return
+        self._clear_morphology_marker()
         sample = self._sample()
-        result = self._result()
         ref = self.window.clusteringElementCombo.currentData()
+        if self._morphology_dialog is not None and (
+            self._view_key is None or self._view_key[2] != ref
+        ):
+            self._morphology_dialog.select_element(ref)
         helper = self.naparihelper
         helper.abundance_units = self.window.project_data.abundance_units
         if sample is None or ref is None:
@@ -449,11 +384,10 @@ class ClusteringController(QtCore.QObject):
             self._view_key = key
             count = 0 if channel is None or channel.cluster_df is None else len(channel.cluster_df)
             changed = (
-                result is not None
+                self.current_method_id() in RUNNABLE_METHODS
+                and result is not None
                 and result.parameters
-                != self.window.project_data.clustering_settings.parameters(
-                    sample.sample_id, self.current_method_id()
-                )
+                != self.window.project_data.clustering_settings.parameters(self.current_method_id())
             )
             self.window.clusteringInfo.setPlainText(
                 "Not clustered"
@@ -513,6 +447,7 @@ class ClusteringController(QtCore.QObject):
         window.clusteringBlending.setToolTip(CLUSTERING_BLENDING["add" if additive else "normal"])
         window.clusteringExport.setEnabled(self._result() is not None)
         window.clusteringSaveView.setEnabled(self._map_layer() is not None or layer is not None)
+        self.view_controls.refresh()
 
     def _visibility_changed(self):
         if self.naparihelper is None:
@@ -573,19 +508,42 @@ class ClusteringController(QtCore.QObject):
         if result is not None:
             self.window.project_state_manager.project_changed()
 
+    def _update_run_controls(self, busy=None):
+        if busy is None:
+            busy = self.worker is not None
+        method = self.current_method_id()
+        runnable = not busy and method in RUNNABLE_METHODS
+        self.window.clusteringMinimum.setEnabled(runnable)
+        for widget in self._option_widgets.values():
+            widget.setEnabled(runnable)
+        valid = self._percentiles_valid()
+        self.window.clusteringRun.setEnabled(runnable and valid)
+        self.window.clusteringBatch.setEnabled(runnable and valid)
+
+    def _percentiles_valid(self):
+        return (
+            self.current_method_id() != TEXTURE_HYSTERESIS_METHOD
+            or self.window.clusteringLowPercentile.value()
+            < self.window.clusteringHighPercentile.value()
+        )
+
+    def _reset_progress(self):
+        if self.worker is None:
+            bar = self.window.clusteringProgress
+            bar.setRange(0, 1)
+            bar.setValue(0)
+            bar.setFormat(
+                "Ready"
+                if self._percentiles_valid()
+                else "Low percentile must be below high percentile"
+            )
+
     def set_busy(self, busy):
-        self.window.clusteringOptionsStack.setEnabled(not busy)
         self.refresh_analysis_marker()
-        self._update_cutoff()
-        for widget in (
-            self.window.clusteringRun,
-            self.window.clusteringBatch,
-            self.window.clusteringMethodCombo,
-            self.window.clusteringOptions,
-        ):
-            widget.setEnabled(not busy)
+        self._update_run_controls(busy)
+        self.window.clusteringMethodCombo.setEnabled(not busy)
         self.window.clusteringAbort.setEnabled(busy)
-        self.window.clusteringRemove.setEnabled(not busy and bool(self._method_results()))
+        self.window.clusteringRemove.setEnabled(not busy and self._method_result_count() > 0)
         bar = self.window.clusteringProgress
         bar.setTextVisible(True)
         if busy:
@@ -593,8 +551,7 @@ class ClusteringController(QtCore.QObject):
             bar.setValue(0)
             bar.setFormat("Starting…")
         elif bar.value() < 0:
-            bar.setValue(0)
-            bar.setFormat("Ready")
+            self._reset_progress()
 
     def _append_status(self, text):
         self.window.clusteringStatus.appendPlainText(strftime("[%T] ") + text)
@@ -611,178 +568,20 @@ class ClusteringController(QtCore.QObject):
             return
         self.start((job,))
 
-    def _map_selection(self):
-        return (
-            self.current_method_id(),
-            self.window.clusteringSampleComboBox.currentData(),
-            self.window.clusteringElementCombo.currentData(),
-        )
-
-    def _update_cutoff(self, *, reset=False):
-        window = self.window
-        method, sample_id, ref = self._map_selection()
-        abundance = method != DEFAULT_CLUSTERING_METHOD
-        sample = self._sample()
-        valid = abundance and sample is not None and ref is not None
-        for widget in (
-            window.clusteringCutoffLabel,
-            window.clusteringAuto,
-            window.clusteringCutoff,
-        ):
-            widget.setVisible(abundance)
-        can_edit = valid and (self.worker is None or self._live is not None)
-        window.clusteringAuto.setEnabled(can_edit)
-        if not valid:
-            window.clusteringCutoff.setEnabled(False)
-            window.clusteringElementCombo.unsetCursor()
-            return
-        selection = method, sample_id, ref
-        settings = window.project_data.clustering_settings
-        parameters = settings.parameters(sample_id, method)
-        options = parameters.method_options
-        key = next(channel.key for channel in sample.channels.values() if channel.ref == ref)
-        result = self._result()
-        multiple = options.get("cutoff_scales", {}).get(key)
-        automatic = multiple is None and key not in options.get("thresholds", {})
-        shown = -0.01 if multiple is None else multiple
-        queued = next(
-            (
-                entry
-                for entry in (self._pending, self._live)
-                if entry is not None and entry[0] == selection
-            ),
-            None,
-        )
-        if result is not None and ref in result.element_refs:
-            if reset and multiple is None:
-                channel = tuple(result.xrf_sample.elements.values())[result.element_refs.index(ref)]
-                thresholds = channel.intensity_thresholds
-                stats = (
-                    abundance_statistics(channel.raw)
-                    if thresholds is not None and len(thresholds)
-                    else None
-                )
-                if stats is not None and stats[1] > 0:
-                    shown = max(0, (thresholds[0] - stats[0]) / stats[1])
-        if queued is not None:
-            automatic = queued[1] is None
-            if not automatic:
-                shown = queued[1]
-        if reset:
-            with (
-                QtCore.QSignalBlocker(window.clusteringAuto),
-                QtCore.QSignalBlocker(window.clusteringCutoff),
-            ):
-                window.clusteringAuto.setChecked(automatic)
-                window.clusteringCutoff.setValue(shown)
-                self._display_multiple = shown
-        window.clusteringCutoff.setEnabled(can_edit and not window.clusteringAuto.isChecked())
-        if queued is not None:
-            window.clusteringElementCombo.setCursor(QtCore.Qt.CursorShape.BusyCursor)
-        else:
-            window.clusteringElementCombo.unsetCursor()
-
-    def _map_matches(self, result, parameters, ref, key):
-        if result is None or ref not in result.element_refs:
-            return False
-        if result.method_id == DEFAULT_CLUSTERING_METHOD:
-            return result.parameters == parameters
-        stored = result.parameters.method_options
-        return stored.get("map_defaults", {}).get(
-            key, self._global_options(result.parameters)
-        ) == self._global_options(parameters) and all(
-            stored.get(field, {}).get(key) == parameters.method_options.get(field, {}).get(key)
-            for field in ("thresholds", "cutoff_scales")
-        )
-
-    @staticmethod
-    def _global_options(parameters):
-        return {
-            key: value
-            for key, value in parameters.method_options.items()
-            if key not in ("thresholds", "cutoff_scales", "map_defaults")
-        }
-
-    def _queue_cutoff(self, *_unused):
-        selection = self._map_selection()
-        if selection[2] is None:
-            return
-        window = self.window
-        value = (
-            None if window.clusteringAuto.isChecked() else max(0, window.clusteringCutoff.value())
-        )
-        if value is not None:
-            displayed = getattr(self, "_display_multiple", value)
-            if value == round(displayed, window.clusteringCutoff.decimals()):
-                value = displayed
-        self._pending = (selection, value)
-        self._live_failed = None
-        self._cutoff_timer.start()
-        self._update_cutoff()
-
-    def _start_pending(self):
-        if self.worker is not None or self._pending is None:
-            return
-        request, self._pending = self._pending, None
-        (method, sample_id, ref), value = request
-        project = self.window.project_data
-        sample = project.samples.get(sample_id)
-        if sample is None:
-            self._update_cutoff(reset=True)
-            return
-        job = clustering_job(project, sample)
-        if ref not in job.refs:
-            self._update_cutoff(reset=True)
-            return
-        index = job.refs.index(ref)
-        key = job.keys[index]
-        self._live = request
-        self.start(
-            (replace(job, refs=(ref,), keys=(key,), names=(job.names[index],)),),
-            method=method,
-            cutoff_edit=(key, value),
-        )
-        if self.worker is None:
-            self._live = None
-            self._update_cutoff(reset=True)
-
     def run_batch(self):
-        """Run missing and stale maps for the selected run method."""
-        method = self.current_method_id()
-        if method != DEFAULT_CLUSTERING_METHOD:
-            project = self.window.project_data
-            jobs = []
-            for sample in project.samples.values():
-                job = clustering_job(project, sample)
-                result = project.clustering_result(job.sample_id, method)
-                parameters = project.clustering_settings.parameters(job.sample_id, method)
-                missing = [
-                    (ref, name, key)
-                    for ref, name, key in zip(job.refs, job.names, job.keys, strict=True)
-                    if not self._map_matches(result, parameters, ref, key)
-                ]
-                if missing:
-                    refs, names, keys = zip(*missing, strict=True)
-                    jobs.append(replace(job, refs=refs, names=names, keys=keys))
-            if jobs:
-                self.start(jobs, method=method)
-            else:
-                self._append_status("All enabled maps are up to date.")
+        """Cluster all enabled maps across the project's samples."""
+        project = self.window.project_data
+        jobs = tuple(clustering_job(project, sample) for sample in project.samples.values())
+        if not any(job.refs for job in jobs):
+            self.window.show_error("Enable at least one sample element first.")
             return
-        from .clustering_batch_dialog import ClusteringBatchDialog
+        self.start(jobs)
 
-        dialog = ClusteringBatchDialog(
-            self.window.project_data,
-            clustering_method(self.current_method_id()),
-            self.window.clusteringSampleComboBox.currentData(),
-            self.window,
-        )
-        if dialog.exec() == QtWidgets.QDialog.Accepted:
-            self.start(dialog.jobs())
-
-    def start(self, jobs, *, method=None, cutoff_edit=None):
+    def start(self, jobs):
         """Capture queue inputs and publish each finished sample without changing selection."""
-        if not jobs:
+        method = self.current_method_id()
+        jobs = tuple(job for job in jobs if job.refs)
+        if not jobs or method not in RUNNABLE_METHODS:
             return
         if (
             self.worker is not None
@@ -796,60 +595,21 @@ class ClusteringController(QtCore.QObject):
         ):
             return
         project = self.window.project_data
-        method = method or self.current_method_id()
-        if method == DEFAULT_CLUSTERING_METHOD:
-            try:
-                clustering_method(method).parameters(self._dialogs[method])
-            except ValueError as error:
-                self.window.show_error("Cannot start clustering", str(error))
-                return
         generation = self._generation
-        settings = project.clustering_settings
-        sample_parameters = {
-            job.sample_id: settings.parameters(job.sample_id, method) for job in jobs
-        }
-        if cutoff_edit is not None:
-            key, cutoff = cutoff_edit
-            options = sample_parameters[jobs[0].sample_id].method_options
-            options["cutoff_scales"].pop(key, None)
-            options.get("thresholds", {}).pop(key, None)
-            if cutoff is not None:
-                options["cutoff_scales"][key] = cutoff
-        filtered = []
+        parameters = project.clustering_settings.parameters(method)
+        previous_results = {}
         for job in jobs:
             previous = project.clustering_result(job.sample_id, method)
-            parameters = sample_parameters[job.sample_id]
-            missing = [
-                (ref, name, key)
-                for ref, name, key in zip(job.refs, job.names, job.keys, strict=True)
-                if not self._map_matches(previous, parameters, ref, key)
-            ]
-            if missing:
-                refs, names, keys = zip(*missing, strict=True)
-                filtered.append(
-                    job
-                    if len(refs) == len(job.refs)
-                    else replace(job, refs=refs, names=names, keys=keys)
-                )
-        jobs = filtered
-        if not jobs:
-            self._append_status("Selected maps already have results with these parameters.")
-            return
-        previous_results = {}
-        if jobs:
-            for job in jobs:
-                previous = project.clustering_result(job.sample_id, method)
-                if previous is not None and set(previous.element_refs) <= {
-                    channel.ref for channel in project.samples[job.sample_id].channels.values()
-                }:
-                    previous_results[job.sample_id] = previous
+            if previous is not None and set(previous.element_refs) <= {
+                channel.ref for channel in project.samples[job.sample_id].channels.values()
+            }:
+                previous_results[job.sample_id] = previous
         worker = ClusteringBatchWorker(
             jobs,
             project.sources,
             method,
-            settings.intensity,
+            parameters,
             self.window.project_dir,
-            sample_parameters=sample_parameters,
             previous_results=previous_results,
         )
         thread = QtCore.QThread(self.window)
@@ -873,12 +633,6 @@ class ClusteringController(QtCore.QObject):
                 )
             )
             result.layer_settings = deepcopy(state)
-            if cutoff_edit is not None:
-                key, cutoff = cutoff_edit
-                manual = settings.method_cutoffs.setdefault(method, {}).setdefault(
-                    result.sample_id, {}
-                )
-                manual[key] = cutoff
             project.set_clustering_result(result)
             self.window.project_state_manager.project_changed()
             self.window.clusteringResultsChanged.emit()
@@ -907,19 +661,12 @@ class ClusteringController(QtCore.QObject):
             if generation != self._generation:
                 return
             self.worker = self.thread = None
-            if self._live is not None:
-                if failures or worker._abort:
-                    self._live_failed = self._live[0]
-                self._live = None
             self.set_busy(False)
-            self._update_cutoff(reset=True)
             self.window.clusteringProgress.setFormat(
                 "Stopped" if worker._abort else "Finished with errors" if failures else "Done"
             )
-            if failures and cutoff_edit is None:
+            if failures:
                 self.window.show_error("Element clustering failed", "\n\n".join(failures))
-            if self._pending is not None and not self._cutoff_timer.isActive():
-                self._start_pending()
 
         worker.progress.connect(
             lambda message: self._append_status(message) if generation == self._generation else None
@@ -949,19 +696,13 @@ class ClusteringController(QtCore.QObject):
         thread.start()
 
     def abort(self):
-        self._pending = None
-        self._cutoff_timer.stop()
         if self.worker is not None:
             self.worker.abort()
 
     def shutdown(self):
         """Stop the queue and invalidate pending callbacks before releasing source data."""
-        self._cutoff_timer.stop()
-        self._pending = self._live = self._live_failed = None
-        for dialog in set(self._dialogs.values()):
-            if hasattr(dialog, "stop_estimates"):
-                dialog.stop_estimates()
-
+        for dialog in self.window.findChildren(ClusterMorphologyDialog):
+            dialog.shutdown()
         if self.worker is not None:
             self._generation += 1
             self.worker.abort()
@@ -975,6 +716,7 @@ class ClusteringController(QtCore.QObject):
         self.worker = self.thread = None
         self._shown_result = self._view_key = None
         self._preview_settings.clear()
+        self._morphology_cache.clear()
         self._display_settings = None
         self.map_color_editor.bind(self.naparihelper, None)
         self.color_editor.bind(self.naparihelper, None)
@@ -988,25 +730,116 @@ class ClusteringController(QtCore.QObject):
         if self.naparihelper is not None:
             self.naparihelper.viewer.reset_view(margin=0)
 
-    def save_current_view(self):
-        if self.naparihelper is None or not self.naparihelper.user_layers():
+    def show_morphology(self):
+        """Open a modeless inspector for the sample and clustering method on display."""
+        result = self._result()
+        if result is None or not self.window.clusteringMorphology.isEnabled():
             return
-        directory = self.window.project_manager.default_export_directory()
-        if directory is None:
-            return
-        filename = self.window.askFileName(
-            "Save current view",
-            filter="PNG image (*.png)",
-            settingname=EXPORT_DIRECTORY_SETTING,
-            save=True,
-            directory=directory,
-            defaultfilename="element-clusters.png",
+        if self._morphology_dialog is None:
+            key = (result.sample_id, result.method_id)
+            region_input = self._morphology_region_input(result.sample_id)
+            reference, _width = region_input
+            project = self.window.project_data
+            nuclei = (
+                None if reference is None else project.resolve_segmentation_reference(reference)
+            )
+            saved_result, saved_regions, cached = self._morphology_cache.get(
+                key, (None, None, None)
+            )
+            dialog = ClusterMorphologyDialog(
+                self.window,
+                result,
+                self._sample().name,
+                self.window.clusteringMethodCombo.currentText(),
+                self.window.clusteringElementCombo.currentData(),
+                cached if saved_result is result and saved_regions == region_input else None,
+                region_input=region_input,
+                nuclei=nuclei,
+            )
+            dialog.measured.connect(
+                lambda records: self._morphology_cache.update(
+                    {key: (result, region_input, records)}
+                )
+            )
+            dialog.locate_cluster.connect(self._locate_cluster)
+            dialog.clear_location.connect(self._clear_morphology_marker)
+            dialog.finished.connect(self._morphology_closed)
+            self._morphology_dialog = dialog
+        self._morphology_dialog.show()
+        self._morphology_dialog.raise_()
+        self._morphology_dialog.activateWindow()
+
+    def _morphology_region_input(self, sample_id):
+        project = self.window.project_data
+        history = project.segmentation_histories.get(sample_id)
+        if history is None or history.reviewed is None:
+            return None, 0
+        return (
+            project.segmentation_reference(sample_id, history.reviewed.candidate_id),
+            project.region_measurement_settings.ring_width_px,
         )
-        if filename is not None:
-            try:
-                self.naparihelper.qtwidget.screenshot(path=filename, flash=True)
-            except Exception as error:
-                self.window.show_error("Saving the current view failed", str(error))
+
+    def _morphology_regions_changed(self):
+        dialog = self._morphology_dialog
+        if dialog is not None and dialog.region_input != self._morphology_region_input(
+            dialog.result.sample_id
+        ):
+            dialog.reject()
+
+    def _prune_morphology_cache(self):
+        project = self.window.project_data
+        self._morphology_cache = {
+            key: cached
+            for key, cached in self._morphology_cache.items()
+            if project.clustering_result(*key) is cached[0]
+        }
+
+    def _morphology_closed(self):
+        self._morphology_dialog = None
+        self._clear_morphology_marker()
+
+    def _clear_morphology_marker(self):
+        if self._morphology_marker is not None:
+            self.naparihelper.viewer.layers.remove(self._morphology_marker)
+            self._morphology_marker = None
+
+    def _locate_cluster(self, ref, bounds):
+        window = self.window
+        combo = window.clusteringElementCombo
+        index = combo.findData(ref)
+        if index < 0:
+            return
+        window.tabWidget.setCurrentWidget(window.clusteringTab)
+        combo.setCurrentIndex(index)
+        self._clear_morphology_marker()
+        top, left, bottom, right = bounds
+        # Label pixels are centered on integer coordinates in the viewer.
+        center = ((top + bottom - 1) / 2, (left + right - 1) / 2)
+        rectangle = [(top - 2.5, left - 2.5), (bottom + 1.5, right + 1.5)]
+        helper = self.naparihelper
+        self._morphology_marker = helper.viewer.add_shapes(
+            [rectangle],
+            shape_type="rectangle",
+            name="Located cluster",
+            edge_color="white",
+            face_color="transparent",
+            edge_width=0.5,
+            metadata={helper.ACTIVE_KEY: False},
+        )
+        self._morphology_marker.editable = False
+        view = window.clusteringNapariWidget
+        helper.viewer.camera.center = center
+        helper.viewer.camera.zoom = min(
+            8, 0.6 * view.height() / (bottom - top + 4), 0.6 * view.width() / (right - left + 4)
+        )
+
+    def reload_morphology_appearance(self):
+        """Refresh the open inspector after an application theme change."""
+        if self._morphology_dialog is not None:
+            self._morphology_dialog.reload_appearance()
+
+    def save_current_view(self):
+        export_napari_view(self.window, self.naparihelper, "element-clusters")
 
     def export_results(self):
         result = self._result()

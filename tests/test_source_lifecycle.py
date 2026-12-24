@@ -10,9 +10,11 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import tempfile
 import unittest
+from csv import DictReader
 from pathlib import Path
+from time import monotonic
 from types import SimpleNamespace
-from unittest.mock import Mock, create_autospec, patch
+from unittest.mock import Mock, patch
 
 import h5py
 import numpy as np
@@ -25,6 +27,7 @@ from exhale.analysis.correlations import correlation_matrix
 from exhale.analysis.segmentationio import result_relative_path, save_segmentation
 from exhale.data.elementsettings import ElementSettings, ElementSettingsDefaults, Normalizers
 from exhale.data.imagesettings import ImageSettings, Layouts
+from exhale.data.plotsettings import ELEMENT_CORRELATIONS, CorrelationMethod, CorrelationRegion
 from exhale.data.projectdata import (
     LayerPresentation,
     SampleChannelState,
@@ -106,6 +109,11 @@ class SourceLifecycleTests(unittest.TestCase):
                 self.assertEqual(tabs.height(), initial_height)
                 self.assertEqual(self.win.analysisLayersWidget.height(), initial_layers_height)
                 self.assertEqual(tabs.widget(index).sizeHint().height(), initial_hints[index])
+            controls_height = self.win.analysisControlsWidget.height()
+            self.win.resize(1400, 1150)
+            self.app.processEvents()
+            self.assertEqual(self.win.analysisControlsWidget.height(), controls_height)
+            self.assertGreater(self.win.analysisLayersWidget.height(), initial_layers_height)
 
     def test_tabs_and_file_actions(self):
         for name in (
@@ -132,6 +140,32 @@ class SourceLifecycleTests(unittest.TestCase):
             self.win.actionOpenFile.trigger()
         self.assertTrue(self.win.project_data.sources[self.h5].is_open)
         self.assertEqual(self.win.loadedFileComboBox.count(), 1)
+
+    def test_delete_samples_and_files_as_one_selection(self):
+        self.win.source_manager.open_files([self.h5, self.tiff])
+        self.win.show()
+        tree = self.win.sampleTree
+        tree.setFocus()
+        self.app.processEvents()
+        tree.clearSelection()
+        self.assertFalse(self.win.removeButton.isEnabled())
+        first, second = (tree.topLevelItem(i) for i in range(2))
+        remaining_id = second.data(0, self.win.project_tab.NODE_ID_ROLE)
+        for item in (first.child(0), first, second.child(0)):
+            item.setSelected(True)
+        with patch.object(
+            QtWidgets.QMessageBox, "question", return_value=QtWidgets.QMessageBox.No
+        ) as confirm:
+            self.win.removeButton.click()
+            confirm.assert_called_once()
+            self.assertIn("1 sample and 1 additional file", confirm.call_args.args[2])
+            self.assertEqual(len(self.win.project_data.assets), 2)
+            confirm.return_value = QtWidgets.QMessageBox.Yes
+            QtTest.QTest.keyClick(tree, QtCore.Qt.Key_Delete)
+            self.assertEqual(confirm.call_count, 2)
+        self.assertEqual(list(self.win.project_data.samples), [remaining_id])
+        self.assertFalse(self.win.project_data.assets)
+        self.assertTrue(Path(self.h5).exists() and Path(self.tiff).exists())
 
     def test_element_selection_help_is_shared(self):
         with patch.object(QtWidgets.QMessageBox, "information") as information:
@@ -171,6 +205,57 @@ class SourceLifecycleTests(unittest.TestCase):
             "\tFe\tZn\nFe\t1\t1\nZn\t1\t1",
         )
 
+    def test_element_correlation_method_switch_keeps_the_correct_result(self):
+        self.win.source_manager.open_files([self.h5])
+        project = self.win.project_data
+        sample_id = next(iter(project.samples))
+        for key in ("Fe", "Zn"):
+            project.add_project_channel_from_sample(sample_id, key)
+        self.win.channelsChanged.emit()
+        self.win.correlationModes.setCurrentWidget(self.win.elementCorrelationTab)
+        self.win.tabWidget.setCurrentWidget(self.win.correlationsTab)
+        controller = self.win.correlation_controller
+        pearson_result = controller.element_matrix.result
+        self.assertIs(pearson_result.method, CorrelationMethod.PEARSON)
+
+        selector = self.win.elementCorrelationMethod
+        spearman = selector.findData(CorrelationMethod.SPEARMAN.value)
+        pearson = selector.currentIndex()
+
+        def wait_for_calculation():
+            deadline = monotonic() + 5.0
+            while controller._element_worker is not None and monotonic() < deadline:
+                QtTest.QTest.qWait(10)
+            self.assertIsNone(controller._element_worker)
+
+        selector.setCurrentIndex(spearman)
+        self.assertIsNone(controller.element_matrix.result)
+        selector.setCurrentIndex(pearson)
+        wait_for_calculation()
+        self.assertIs(controller.element_matrix.result, pearson_result)
+
+        selector.setCurrentIndex(spearman)
+        wait_for_calculation()
+        result = controller.element_matrix.result
+        self.assertIs(result.method, CorrelationMethod.SPEARMAN)
+        self.assertEqual(controller.element_matrix.make_spec().color_bar_label, "Spearman ρ")
+        self.assertIs(
+            project.matrix_plot_settings[ELEMENT_CORRELATIONS].correlation_method,
+            CorrelationMethod.SPEARMAN,
+        )
+
+        selector.setCurrentIndex(selector.findData(CorrelationMethod.SPLIT.value))
+        wait_for_calculation()
+        result = controller.element_matrix.result
+        self.assertIs(result.method, CorrelationMethod.SPLIT)
+        self.assertTrue(np.isnan(result.values.diagonal()).all())
+        self.assertEqual(controller.element_matrix.make_spec().color_bar_label, result.method.label)
+        controller.element_matrix.copy_table()
+        self.assertEqual(
+            QtWidgets.QApplication.clipboard().text(),
+            f"{result.method.label}\tFe\tZn\nFe\t\t1\nZn\t1\t",
+        )
+
         self.win.correlation_controller._show_pair(0, 1)
         self.assertIs(self.win.correlationModes.currentWidget(), self.win.elementScatterTab)
         self.assertEqual(self.win.elementScatterX.currentData(), "Zn")
@@ -178,6 +263,233 @@ class SourceLifecycleTests(unittest.TestCase):
 
         self.win.correlationModes.setCurrentWidget(self.win.sampleSimilarityTab)
         self.assertIs(self.win.correlation_controller.element_matrix.result, result)
+
+    def test_scatter_renders_latest_pair_and_toggles_trend_without_recalculation(self):
+        window = self.win
+        controller = window.correlation_controller
+        self.addCleanup(controller.shutdown)
+        window.source_manager.open_files([self.h5])
+        sample_id = next(iter(window.project_data.samples))
+        for key in ("Fe", "Zn"):
+            window.project_data.add_project_channel_from_sample(sample_id, key)
+        window.channelsChanged.emit()
+        window.show()
+        window.tabWidget.setCurrentWidget(window.correlationsTab)
+        window.correlationModes.setCurrentWidget(window.elementScatterTab)
+        window.elementScatterTrend.setChecked(True)
+        for mode in (1, 0):
+            window.elementScatterPresentation.setCurrentIndex(mode)
+            deadline = monotonic() + 5
+            while not window.saveElementScatterPlot.isEnabled() and monotonic() < deadline:
+                QtTest.QTest.qWait(10)
+            self.assertTrue(
+                window.saveElementScatterPlot.isEnabled(), window.elementScatterStatus.text()
+            )
+            plot = controller.scatter_plot
+            self.assertEqual(plot.scatter_chart.density is not None, bool(mode))
+            self.assertEqual(plot.scatter_chart.trend.label, "Pearson r = 1")
+            self.assertIn("12 pixels", window.elementScatterStatus.text())
+        self.assertIsNotNone(plot.point_image.image)
+        self.assertGreater(plot.scatter_plot.viewRange()[0][1], 12)
+        result = controller._scatter_result
+        window.elementScatterTrend.click()
+        self.assertIsNone(plot.scatter_chart.trend)
+        self.assertIs(controller._scatter_result, result)
+
+    def test_element_cluster_mask_input_tracks_the_analysis_method(self):
+        from exhale.data.projectdata import ClusteringParameters, ClusteringResult
+        from exhale.xrf_refcopy.xrf_sample_class import XRFSample
+
+        self.win.source_manager.open_files([self.h5])
+        project = self.win.project_data
+        sample = next(iter(project.samples.values()))
+        keys = ("Fe", "Zn")
+        for key in keys:
+            project.add_project_channel_from_sample(sample.sample_id, key)
+        self.win.channelsChanged.emit()
+        self.win.correlationModes.setCurrentWidget(self.win.elementCorrelationTab)
+        self.win.tabWidget.setCurrentWidget(self.win.correlationsTab)
+        self.win.elementCorrelationMasks.setChecked(True)
+        controller = self.win.correlation_controller
+        self.assertIsNone(controller.element_matrix.result)
+        self.assertIn("Missing cluster masks", self.win.elementCorrelationStatus.text())
+
+        xrf_sample = XRFSample(sample.name)
+        for index, key in enumerate(keys):
+            xrf_sample.add_element(key, self.data)
+            mask = self.data <= 6 if index == 0 else self.data > 6
+            xrf_sample.elements[key].cluster_labels = np.where(mask, self.data, 0)
+        project.set_clustering_result(
+            ClusteringResult(
+                sample.sample_id,
+                tuple(sample.channels[key].ref for key in keys),
+                ClusteringParameters(),
+                xrf_sample,
+                method_id="otsu",
+            )
+        )
+        project.analysis_clustering_method = "otsu"
+        self.win.clusteringResultsChanged.emit()
+
+        def wait_for_calculation():
+            deadline = monotonic() + 5.0
+            while controller._element_worker is not None and monotonic() < deadline:
+                QtTest.QTest.qWait(10)
+            self.assertIsNone(controller._element_worker)
+
+        wait_for_calculation()
+        result = controller.element_matrix.result
+        self.assertTrue(result.cluster_masks)
+        np.testing.assert_allclose(result.values, [[1.0, -1.0], [-1.0, 1.0]])
+
+        method = self.win.elementCorrelationMethod
+        method.setCurrentIndex(method.findData(CorrelationMethod.MANDERS.value))
+        region = self.win.elementCorrelationRegion
+        region.setCurrentIndex(region.findData(CorrelationRegion.REVIEWED_NUCLEI.value))
+        self.assertIsNone(controller.element_matrix.result)
+        self.assertIn("reviewed", self.win.elementCorrelationStatus.text())
+        labels = (self.data <= 6).astype(np.uint32)
+        candidate = project.add_segmentation_candidate(
+            SegmentationResult(
+                sample.sample_id,
+                "stardist",
+                sample.channels["Fe"].ref,
+                SegmentationParameters(),
+                SegmentationOutput(labels, "model", "1"),
+            )
+        )
+        project.segmentation_histories[sample.sample_id].set_reviewed(candidate.candidate_id)
+        project.add_segmentation_candidate(
+            SegmentationResult(
+                sample.sample_id,
+                "stardist",
+                sample.channels["Fe"].ref,
+                SegmentationParameters(),
+                SegmentationOutput(1 - labels, "model", "1"),
+            )
+        )
+        self.win.segmentationResultsChanged.emit()
+        wait_for_calculation()
+        result = controller.element_matrix.result
+        self.assertEqual(result.segmentation_reference.candidate_id, candidate.candidate_id)
+        self.assertEqual(controller.element_matrix.make_spec().levels, (0.0, 1.0))
+        np.testing.assert_allclose(result.values, [[1.0, 0.0], [1.0, 0.0]])
+
+        controller._show_pair(0, 1)
+        scatter_region = self.win.elementScatterRegion
+        self.assertEqual(scatter_region.currentData(), CorrelationRegion.REVIEWED_NUCLEI.value)
+
+        def wait_for_scatter(count):
+            deadline = monotonic() + 5.0
+            while controller._scatter_result is None and monotonic() < deadline:
+                QtTest.QTest.qWait(10)
+            self.assertEqual(controller._scatter_result.count, count)
+            self.assertFalse(self.win.elementScatterBlockTest.isEnabled())
+
+        wait_for_scatter(6)
+        scatter_region.setCurrentIndex(
+            scatter_region.findData(CorrelationRegion.CLUSTER_UNION.value)
+        )
+        wait_for_scatter(12)
+        self.assertEqual(region.currentData(), CorrelationRegion.REVIEWED_NUCLEI.value)
+        self.win.correlationModes.setCurrentWidget(self.win.elementCorrelationTab)
+        wait_for_calculation()
+
+        project.analysis_clustering_method = "triangle"
+        self.win.clusteringResultsChanged.emit()
+        self.assertIsNone(controller.element_matrix.result)
+        self.assertIn("Missing cluster masks", self.win.elementCorrelationStatus.text())
+
+        self.win.correlationModes.setCurrentWidget(self.win.elementScatterTab)
+        self.assertIn("Missing cluster masks", self.win.elementScatterStatus.text())
+        scatter_region.setCurrentIndex(scatter_region.findData(CorrelationRegion.FULL_MAP.value))
+        self.win.elementScatterX.setCurrentIndex(self.win.elementScatterX.findData("Fe"))
+        self.win.elementScatterY.setCurrentIndex(self.win.elementScatterY.findData("Zn"))
+        self.win.elementScatterBlockSize.setValue(1)
+        self.win.elementScatterBlockTest.click()
+        deadline = monotonic() + 5.0
+        while controller._block_worker is not None and monotonic() < deadline:
+            QtTest.QTest.qWait(10)
+        self.assertIn("p = 0.005", self.win.elementScatterBlockStatus.text())
+
+    def test_region_measurements_export_the_reviewed_revision_and_source(self):
+        self.win.source_manager.open_files([self.h5])
+        project = self.win.project_data
+        sample = next(iter(project.samples.values()))
+        ref = sample.channels["Fe"].ref
+        project.add_project_channel_from_sample(sample.sample_id, "Fe")
+        self.win.channelsChanged.emit()
+
+        nuclei = np.zeros(self.data.shape, dtype=np.uint32)
+        nuclei[0, 0] = 4
+        reviewed = project.add_segmentation_candidate(
+            SegmentationResult(
+                sample.sample_id,
+                "stardist",
+                ref,
+                SegmentationParameters(),
+                SegmentationOutput(nuclei, "model", "1"),
+            )
+        )
+        history = project.segmentation_histories[sample.sample_id]
+        history.set_reviewed(reviewed.candidate_id)
+        active = project.add_segmentation_candidate(
+            SegmentationResult(
+                sample.sample_id,
+                "stardist",
+                ref,
+                SegmentationParameters(),
+                SegmentationOutput(np.fliplr(nuclei), "model", "1"),
+            )
+        )
+        self.assertIs(history.active, active)
+        self.win.regionRingWidth.setValue(0)
+        controller = self.win.region_controller
+        self.addCleanup(controller.shutdown)
+        self.assertIsNone(controller.worker)
+        self.assertIsNone(controller.inputs)
+        self.win.tabWidget.setCurrentWidget(self.win.correlationsTab)
+        self.win.correlationModes.setCurrentWidget(self.win.regionMeasurementsTab)
+        deadline = monotonic() + 5.0
+        while controller.worker is not None and monotonic() < deadline:
+            QtTest.QTest.qWait(10)
+        self.assertIsNone(controller.worker)
+        self.assertTrue(self.win.regionExport.isEnabled())
+        output = Path(self.temp.name) / "regions.csv"
+        with (
+            patch.object(
+                self.win.project_manager, "default_export_directory", return_value=self.temp.name
+            ),
+            patch.object(self.win, "askFileName", return_value=str(output)),
+        ):
+            controller.export()
+        with output.open() as handle:
+            (row,) = DictReader(handle)
+        self.assertEqual(row["Nucleus ID"], "4")
+        self.assertEqual(float(row["Mean abundance"]), 1.0)
+        self.assertEqual(row["segmentation_revision"], reviewed.revision_id)
+        self.assertEqual(row["source_id"], ref.source_id)
+        self.assertEqual(row["source_item"], ref.item_id)
+        history.set_reviewed(active.candidate_id)
+        self.win.segmentationResultsChanged.emit()
+        self.assertFalse(self.win.regionExport.isEnabled())
+        self.win.regionRingWidth.setValue(2)
+        self.win.regionRingWidth.setValue(3)
+        deadline = monotonic() + 5.0
+        while controller.worker is not None and monotonic() < deadline:
+            QtTest.QTest.qWait(10)
+        self.assertEqual(controller.inputs.reference.revision_id, active.revision_id)
+        self.assertEqual(controller.inputs.settings.ring_width_px, 3)
+        self.assertTrue(self.win.regionExport.isEnabled())
+
+    def test_distance_help_follows_measure(self):
+        for index in (0, 1, 2, 3, 4):
+            self.win.clusterDistanceValue.setCurrentIndex(index)
+            text = self.win.clusterDistanceHelp.toPlainText()
+            self.assertTrue(text.startswith("Rows show source elements"))
+            self.assertEqual("random arrangements" in text, index in (2, 3))
+            self.assertEqual("percentile" in text, index == 3)
+            self.assertIn("centroid", text)
 
     def test_sample_similarity_shows_placeholder_until_background_result(self):
         files = []
@@ -214,6 +526,123 @@ class SourceLifecycleTests(unittest.TestCase):
         self.assertIs(controller.similarity_matrix.result, result)
         self.assertIsNone(controller._similarity_worker)
 
+        from exhale.analysis.cohort_dialog import CohortDialog
+
+        self.assertTrue(self.win.sampleSimilarityCohort.isEnabled())
+        dialog = CohortDialog(self.win, result)
+        self.addCleanup(dialog.close)
+        self.assertEqual(dialog._table_model.rowCount(), 3)
+        dialog.cohortGroups.item(0, 1).setText("Control")
+        dialog.cohortGroups.item(1, 1).setText("Treatment")
+        self.assertFalse(self.win.project_data.sample_groups)
+        dialog.cohortSaveGroups.click()
+        self.assertEqual(
+            self.win.project_data.sample_groups,
+            dict(zip(result.sample_ids, ("Control", "Treatment"), strict=True)),
+        )
+        dialog.cohortMantel.click()
+        self.assertTrue(dialog.worker.wait(5000))
+        self.app.processEvents()
+        self.assertTrue(dialog.cohortExport.isEnabled())
+        self.assertEqual(dialog._table_model.table.iloc[0]["Permutations"], 6)
+        output = Path(self.temp.name) / "cohort.csv"
+        with (
+            patch.object(
+                self.win.project_manager, "default_export_directory", return_value=self.temp.name
+            ),
+            patch.object(self.win, "askFileName", return_value=str(output)),
+        ):
+            dialog.cohortExport.click()
+        with output.open() as handle:
+            (row,) = DictReader(handle)
+        self.assertEqual(row["first_sample_id"], result.sample_ids[0])
+        self.assertEqual(row["second_sample_id"], result.sample_ids[1])
+        self.assertEqual(row["Permutations"], "6")
+
+    def test_element_pca_exports_loadings_and_the_selected_component(self):
+        from tifffile import TiffFile
+
+        self.win.source_manager.open_files([self.h5])
+        project = self.win.project_data
+        sample = next(iter(project.samples.values()))
+        for key in ("Fe", "Zn"):
+            project.add_project_channel_from_sample(sample.sample_id, key)
+        self.win.channelsChanged.emit()
+        self.assertIsNone(self.win.pca_controller.worker)
+        self.assertIsNone(self.win.pca_controller.result)
+        self.win.tabWidget.setCurrentWidget(self.win.correlationsTab)
+        self.win.correlationModes.setCurrentWidget(self.win.elementPcaTab)
+        controller = self.win.pca_controller
+        self.addCleanup(controller.shutdown)
+        self.assertTrue(controller.worker.wait(5000))
+        self.app.processEvents()
+        self.assertEqual(self.win.pcaComponent.count(), 2)
+        self.assertEqual(controller.table.rowCount(), 2)
+        self.assertIn("squared signal", self.win.pcaComponentStats.text())
+        self.assertEqual(self.win.pcaStatus.text(), "")
+        loading = controller.table.index(0, 1)
+        self.assertRegex(loading.data(), r"^-?0\.\d{6}$")
+        self.win.pcaLoadings.setCurrentIndex(loading)
+        self.win.pcaLoadings.copy()
+        self.assertEqual(float(self.app.clipboard().text()), controller.result.loadings[0, 0])
+        self.win.pcaLogScale.click()
+        # The two proportional maps give only one nonzero component.
+        y_min, y_max = controller.scree_plot.viewRange()[1]
+        self.assertLess(y_max - y_min, 2)
+        self.assertTrue(y_min < 2 < y_max)
+        self.win.pcaPalette.setCurrentIndex(1)
+        self.assertIsNotNone(controller.result)
+
+        output = Path(self.temp.name)
+        with (
+            patch.object(
+                self.win.project_manager, "default_export_directory", return_value=self.temp.name
+            ),
+            patch.object(
+                self.win,
+                "askFileName",
+                side_effect=[
+                    str(output / "pca.csv"),
+                    str(output / "pc-2.tif"),
+                    str(output / "plot.png"),
+                    str(output / "scree.svg"),
+                ],
+            ),
+        ):
+            self.win.pcaExportTable.click()
+            self.win.pcaComponent.setCurrentIndex(1)
+            self.win.pcaExportMap.click()
+            QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
+            controller.screenshot_button.click()
+            QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
+            self.win.pcaExportScree.click()
+
+        self.assertIn("Squared signal (%)", (output / "scree.svg").read_text())
+
+        with Image.open(output / "plot.png") as screenshot:
+            self.assertEqual(screenshot.format, "PNG")
+
+        with (output / "pca.csv").open() as handle:
+            rows = list(DictReader(handle))
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows[0]["source_item"], sample.channels["Fe"].ref.item_id)
+        self.assertEqual(rows[0]["fraction_type"], "Squared signal")
+        with TiffFile(output / "pc-2.tif") as handle:
+            np.testing.assert_array_equal(handle.asarray(), controller.result.scores[1])
+            self.assertIn('"component": 2', handle.pages[0].description)
+        self.win.pcaCenter.setChecked(True)
+        self.assertIsNone(controller.result)
+        self.assertFalse(self.win.pcaExportMap.isEnabled())
+        self.assertTrue(project.pca_settings.center)
+        self.assertFalse(controller.scree_curve.isVisible())
+        self.win.pcaScale.toggle()
+        self.win.pcaCenter.toggle()
+        deadline = monotonic() + 5.0
+        while controller.worker is not None and monotonic() < deadline:
+            QtTest.QTest.qWait(10)
+        self.assertEqual(controller.inputs.settings, project.pca_settings)
+        self.assertTrue(controller.scree_curve.isVisible())
+
     def test_active_tab_is_restored_from_global_settings_without_dirtying_project(self):
         settings = self.win.settings
         had_value = settings.contains(ACTIVE_TAB_SETTINGS_KEY)
@@ -238,11 +667,11 @@ class SourceLifecycleTests(unittest.TestCase):
             "project_data",
             "splitter",
             "analysis",
-            "analysis_left",
             "analysis_right",
             "clustering",
             "clustering_right",
             "element_correlations",
+            "element_pca",
             "element_scatter",
             "sample_similarities",
             "cluster_distances",
@@ -581,6 +1010,70 @@ class SourceLifecycleTests(unittest.TestCase):
         key = item.data(0, ElementListWidget.CHANNEL_KEY_ROLE)
         self.assertEqual(item.checkState(0), QtCore.Qt.CheckState.Checked)
         self.assertIn(key, self.win.project_data.project_channels)
+
+    def test_edit_actions_follow_focus_and_copy_table_selection(self):
+        import pandas as pd
+
+        window = self.win
+        window.show()
+        window.activateWindow()
+        window.tabWidget.setCurrentWidget(window.correlationsTab)
+        window.correlationModes.setCurrentWidget(window.regionMeasurementsTab)
+        view = window.regionMeasurementsTable
+        window.region_controller.table.set_table(
+            pd.DataFrame({"ID": [1, 2], "Element": ["Fe", "Zn"]})
+        )
+        view.setFocus()
+        self.app.processEvents()
+        self.assertTrue(window.actionAbout.shortcut().isEmpty())
+        self.assertFalse(window.actionCopy.isEnabled())
+        QtTest.QTest.keyClick(view, QtCore.Qt.Key_A, QtCore.Qt.ControlModifier)
+        self.assertTrue(window.actionCopy.isEnabled())
+        self.assertFalse(window.actionCut.isEnabled())
+        window.actionCopy.trigger()
+        self.assertEqual(self.app.clipboard().text(), "ID\tElement\n1\tFe\n2\tZn")
+        view.selectionModel().select(view.model().index(0, 1), QtCore.QItemSelectionModel.Deselect)
+        QtTest.QTest.keyClick(view, QtCore.Qt.Key_C, QtCore.Qt.ControlModifier)
+        self.assertEqual(self.app.clipboard().text(), "1\t\n2\tZn")
+        view.clearSelection()
+        view.selectColumn(1)
+        window.actionCopy.trigger()
+        self.assertEqual(self.app.clipboard().text(), "Element\nFe\nZn")
+        window.region_controller.table.set_table(
+            pd.DataFrame({"Value": [1.2345678901234567, np.nan, 0.0]})
+        )
+        self.assertEqual(view.model().index(0, 0).data(), "1.23457")
+        view.selectAll()
+        window.actionCopy.trigger()
+        self.assertEqual(self.app.clipboard().text(), "Value\n1.2345678901234567\n\n0.0")
+        window.region_controller.table.set_table(pd.DataFrame({"Element": ["Fe"]}))
+        view.selectAll()
+        window.actionCopy.trigger()
+        self.assertEqual(self.app.clipboard().text(), "Fe")
+        window.tabWidget.setCurrentWidget(window.projectDataTab)
+        window.sampleTree.setFocus()
+        self.assertFalse(window.actionCopy.isEnabled())
+
+    def test_edit_actions_respect_editable_and_read_only_text(self):
+        window = self.win
+        window.show()
+        window.activateWindow()
+        editor = QtWidgets.QLineEdit("sample", window)
+        editor.show()
+        editor.setFocus()
+        self.app.processEvents()
+        window.actionSelectAll.trigger()
+        window.actionCut.trigger()
+        self.assertEqual(editor.text(), "")
+        window.actionPaste.trigger()
+        self.assertEqual(editor.text(), "sample")
+        window.tabWidget.setCurrentWidget(window.correlationsTab)
+        window.correlationModes.setCurrentWidget(window.clusterDistanceTab)
+        window.clusterDistanceHelp.setFocus()
+        window.actionSelectAll.trigger()
+        self.assertTrue(window.actionCopy.isEnabled())
+        self.assertFalse(window.actionCut.isEnabled())
+        self.assertFalse(window.actionPaste.isEnabled())
 
     def test_action_icons_have_fallbacks(self):
         for name in (
@@ -1013,7 +1506,7 @@ class SourceLifecycleTests(unittest.TestCase):
             restored_mask.result.output.labels, corrected.result.output.labels
         )
 
-    def test_mask_layer_choices_include_restored_comparisons(self):
+    def test_mask_layer_menu_offers_only_comparisons_that_are_not_displayed(self):
         self.win.source_manager.open_files([self.h5])
         sample_id = self.win.project_data.assets[self.h5].sample_id
         ref = self.win.project_data.samples[sample_id].channels["Fe"].ref
@@ -1035,43 +1528,55 @@ class SourceLifecycleTests(unittest.TestCase):
         control.refresh_samples([("Sample", sample_id)])
         control._refresh_masks()
 
-        selector = self.win.analysisComparisonCombo
-        self.assertEqual(selector.count(), 2)
-        self.assertEqual(selector.currentData(), compared.candidate_id)
-        self.assertFalse(self.win.analysisAddComparison.isEnabled())
-        selector.setCurrentIndex(selector.findData(other.candidate_id))
-        self.assertTrue(self.win.analysisAddComparison.isEnabled())
-        self.win.analysisAddComparison.click()
+        menu = control._layer_submenus["Segmentation masks"]
+        control._populate_layer_menu()
+        self.assertEqual(len(menu.actions()), 1)
+        menu.actions()[0].trigger()
         self.assertTrue(other.compare)
         self.assertIs(history.active, active)
-        self.assertEqual(selector.count(), 2)
-        self.assertFalse(self.win.analysisAddComparison.isEnabled())
+        control._populate_layer_menu()
+        self.assertFalse(menu.actions())
         control._remove_comparison(other.candidate_id)
         self.assertFalse(other.compare)
-        self.assertTrue(self.win.analysisAddComparison.isEnabled())
+        control._populate_layer_menu()
+        self.assertEqual(len(menu.actions()), 1)
         self.assertIs(history.active, active)
 
-    def test_current_view_actions_use_the_embedded_qt_viewer_api(self):
-        from napari._qt.qt_viewer import QtViewer
-        from napari.components import ViewerModel
+    @staticmethod
+    def _view_for_export():
+        camera = SimpleNamespace(zoom=0.5, center=(0, 199.5, 299.5))
+        qt_viewer = Mock()
+        qt_viewer.canvas.size = (100, 150)
+        qt_viewer.devicePixelRatioF.return_value = 1.0
+        qt_viewer.screenshot.return_value = np.full((200, 300, 4), 255, dtype=np.uint8)
+        return SimpleNamespace(
+            result=object(),
+            viewer=SimpleNamespace(scene=SimpleNamespace(camera=camera)),
+            qtwidget=qt_viewer,
+            user_layers=lambda: (SimpleNamespace(data=np.zeros((400, 600))),),
+        )
 
-        from exhale.analysis.clustering_controller import ClusteringController
-
+    def test_current_view_actions_export_the_visible_source_pixels(self):
         for controller in (self.win.analysis_controller, self.win.clustering_controller):
             with self.subTest(controller=type(controller).__name__):
-                qt_viewer = create_autospec(QtViewer, instance=True, spec_set=True)
-                controller.naparihelper = SimpleNamespace(
-                    result=object(),
-                    viewer=Mock(spec_set=ViewerModel),
-                    qtwidget=qt_viewer,
-                    user_layers=lambda: (object(),),
-                )
-                if isinstance(controller, ClusteringController):
-                    controller._shown_result = object()
-                filename = str(Path(self.temp.name) / "view.png")
-                with patch.object(self.win, "askFileName", return_value=filename):
+                helper = self._view_for_export()
+                controller.naparihelper = helper
+                filename = Path(self.temp.name) / "view.png"
+                with (
+                    patch.object(
+                        self.win.project_manager,
+                        "default_export_directory",
+                        return_value=self.temp.name,
+                    ),
+                    patch.object(self.win, "askFileName", return_value=str(filename)),
+                ):
+                    QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
                     controller.save_current_view()
-                qt_viewer.screenshot.assert_called_once_with(path=filename, flash=True)
+                helper.qtwidget.screenshot.assert_called_once_with(size=(200, 300), flash=False)
+                with Image.open(filename) as image:
+                    self.assertEqual(image.size, (300, 200))
+                self.assertEqual(helper.viewer.scene.camera.center, (0, 199.5, 299.5))
+                self.assertEqual(helper.viewer.scene.camera.zoom, 0.5)
 
     def test_segmentation_export_uses_edits_before_postprocessing(self):
         labels = np.array([[0, 42], [0, 0]], dtype=np.uint32)
@@ -1113,21 +1618,28 @@ class SourceLifecycleTests(unittest.TestCase):
         expected = str(project_dir / "exports")
         self.win.project_dir = project_dir
 
-        self.win.image_controller.current_image = ImageSettings("composed")
+        self.win.elementPlot.set_image(
+            self.data, scale_settings=self.win.project_data.image_defaults
+        )
         with patch.object(self.win, "askFileName", return_value=None) as ask:
+            QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
             self.win.image_controller.export_image()
         self.assertEqual(ask.call_args.kwargs["directory"], expected)
         self.assertEqual(ask.call_args.kwargs["settingname"], EXPORT_DIRECTORY_SETTING)
 
         with patch.object(self.win, "askFileName", return_value=None) as ask:
-            self.win.correlation_controller.save_plot(Mock(), "correlations.png")
+            from exhale.analysis.scatter import prepare_scatter
+
+            plot = self.win.correlation_controller.scatter_plot
+            plot.show_scatter_result(prepare_scatter(self.data, self.data, ("Fe", "Zn")))
+            QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
+            self.win.correlation_controller._export_scatter()
         self.assertEqual(ask.call_args.kwargs["directory"], expected)
         self.assertEqual(ask.call_args.kwargs["settingname"], EXPORT_DIRECTORY_SETTING)
 
-        self.win.analysis_controller.naparihelper = SimpleNamespace(
-            result=object(), viewer=Mock(), user_layers=lambda: (object(),)
-        )
+        self.win.analysis_controller.naparihelper = self._view_for_export()
         with patch.object(self.win, "askFileName", return_value=None) as ask:
+            QtCore.QTimer.singleShot(0, lambda: self.app.activeModalWidget().accept())
             self.win.analysis_controller.save_current_view()
         self.assertEqual(ask.call_args.kwargs["directory"], expected)
         self.assertEqual(ask.call_args.kwargs["settingname"], EXPORT_DIRECTORY_SETTING)
@@ -1243,7 +1755,7 @@ class SourceLifecycleTests(unittest.TestCase):
                 *,
                 fit=True,
                 comparisons=(),
-                clustering_layers=(),
+                label_overlays=(),
                 edit_session=None,
             ):
                 self.result = result
@@ -1433,6 +1945,27 @@ class SourceLifecycleTests(unittest.TestCase):
             self.win.imageElementBoxes[0].combo.setCurrentIndex(1)
 
         self.win.loadedFileComboBox.setCurrentIndex(self.win.loadedFileComboBox.findData(first_id))
+        self.assertEqual(self.win.imageElementBoxes[0].combo.currentData().source_id, self.h5)
+
+        images = self.win.imageList
+        toggle = self.win.showImagesFromAllSamples
+        toggle.setChecked(True)
+        self.assertEqual(images.topLevelItemCount(), 2)
+        self.assertFalse(images.isColumnHidden(1))
+        self.assertNotEqual(images.topLevelItem(0).text(1), images.topLevelItem(1).text(1))
+        self.assertEqual(images.currentItem(), images.topLevelItem(0))
+        images.setCurrentItem(images.topLevelItem(1))
+        self.assertEqual(self.win.loadedFileComboBox.currentData(), second_id)
+        self.assertEqual(self.win.imageElementBoxes[0].combo.currentData().source_id, other)
+        self.assertEqual(self.win.image_controller.current_image.sample_id, second_id)
+        self.win.loadedFileComboBox.setCurrentIndex(self.win.loadedFileComboBox.findData(first_id))
+        self.assertEqual(images.topLevelItemCount(), 2)
+        self.assertEqual(images.currentItem(), images.topLevelItem(0))
+        selected = self.win.image_controller.current_image
+        toggle.setChecked(False)
+        self.assertTrue(images.isColumnHidden(1))
+        self.assertEqual(images.topLevelItemCount(), 1)
+        self.assertIs(self.win.image_controller.current_image, selected)
         self.assertEqual(self.win.imageElementBoxes[0].combo.currentData().source_id, self.h5)
 
         fe_item = next(
@@ -1690,12 +2223,19 @@ class SourceLifecycleTests(unittest.TestCase):
             sample.sample_id, "Zn", name="Local zinc", settings=settings["Zn"]
         )
         self.win.project_data.image_defaults.layout = Layouts.IB
-        self.win.project_data.image_defaults.fontsize = 17
+        self.win.project_data.image_defaults.font_ratio = 0.017
         empty_sample = self.win.project_data.create_sample("Empty sample")
         image = ImageSettings("Overrides", sample_id=sample.sample_id, sample_source_ids=[self.h5])
         image.setElement(0, settings["Fe"], "Fe")
         image.setElement(1, settings["Zn"], "Zn")
         image.createElementOverride(1).name = "Image zinc"
+        image.frame = (1, 0, 2, 2)
+        image.font_ratio = 0.028
+        image.channel_panels = True
+        self.win.project_data.image_defaults.plot_scale_bars["segmentation"] = False
+        image.width_mm = 123.5
+        image.height_mm = 80
+        image.font_family = "DejaVu Serif"
         self.win.project_data.images = {1: image}
         project_dir = Path(self.temp.name) / "model"
         projectio.save_project(self.win.project_data, project_dir / "project.xhp")
@@ -1709,8 +2249,15 @@ class SourceLifecycleTests(unittest.TestCase):
         self.assertEqual(self.win.project_data.project_channels["Fe"].name, "Iron")
         self.assertEqual(self.win.project_data.samples[empty_sample.sample_id].name, "Empty sample")
         self.assertEqual(self.win.project_data.image_defaults.layout, Layouts.IB)
-        self.assertEqual(self.win.project_data.image_defaults.fontsize, 17)
+        self.assertEqual(self.win.project_data.image_defaults.font_ratio, 0.017)
         restored_image = self.win.project_data.images[1]
+        self.assertEqual(restored_image.frame, (1, 0, 2, 2))
+        self.assertEqual(restored_image.font_ratio, 0.028)
+        self.assertTrue(restored_image.channel_panels)
+        self.assertFalse(self.win.project_data.image_defaults.plot_scale_bars["segmentation"])
+        self.assertEqual(restored_image.width_mm, 123.5)
+        self.assertEqual(restored_image.height_mm, 80)
+        self.assertEqual(restored_image.font_family, "DejaVu Serif")
         self.assertNotIn(0, restored_image.elements)
         self.assertEqual(restored_image.suspended_elements[0][1], "Fe")
         self.assertIsNot(
@@ -1922,8 +2469,13 @@ class SourceLifecycleTests(unittest.TestCase):
         self.assertFalse(manager.is_dirty)
 
     def test_saving_clean_project_does_not_write_project_file(self):
+        from exhale.analysis.segmentationio import save_xrf_sample
+        from exhale.xrf_refcopy.xrf_sample_class import XRFSample
+
         project_dir = Path(self.temp.name) / "clean-project"
         project_dir.mkdir()
+        retired = project_dir / "element-clusters" / "old.h5"
+        save_xrf_sample(XRFSample("old"), retired, method_id="element-clusters")
         self.win.project_dir = project_dir
         self.win.project_state_manager.mark_saved()
 
@@ -1931,6 +2483,7 @@ class SourceLifecycleTests(unittest.TestCase):
             self.assertTrue(self.win.project_manager.save_project())
 
         save.assert_not_called()
+        self.assertFalse(retired.exists())
 
     def test_returning_to_saved_state_removes_obsolete_autosave(self):
         project_dir = Path(self.temp.name) / "autosave"
@@ -1987,8 +2540,6 @@ class SourceLifecycleTests(unittest.TestCase):
 
     def test_segmentation_and_clustering_run_and_persist_independently(self):
         self.win.show_error = Mock()
-        from time import monotonic
-
         from exhale.analysis.segmentationio import clustering_relative_path
         from exhale.analysis.segmentationmethods import SegmentationMethod
 
@@ -2001,8 +2552,6 @@ class SourceLifecycleTests(unittest.TestCase):
         self.win.project_dir = Path(self.temp.name) / "project"
         self.win.project_dir.mkdir()
         clustering = self.win.clustering_controller
-        clustering.dialog.clusterMinK.setValue(2)
-        clustering.dialog.clusterMaxK.setValue(2)
         clustering.run()
         deadline = monotonic() + 10
         while clustering.worker is not None and monotonic() < deadline:

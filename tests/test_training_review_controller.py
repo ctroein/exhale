@@ -33,7 +33,11 @@ def test_unaccepted_edits_cannot_take_review_from_the_saved_revision():
     labels[1, 1] = 42
     session.apply_labels(labels)
     control = SimpleNamespace(
-        window=SimpleNamespace(analysisReviewedForTraining=checkbox, project_state_manager=Mock()),
+        window=SimpleNamespace(
+            analysisReviewedForTraining=checkbox,
+            project_state_manager=Mock(),
+            segmentationResultsChanged=Mock(),
+        ),
         worker=None,
         _edit_session=session,
         current_candidate=lambda: history.active,
@@ -47,6 +51,7 @@ def test_unaccepted_edits_cannot_take_review_from_the_saved_revision():
     assert history.reviewed is original
     control.refresh_mask_markers.assert_not_called()
     control.window.project_state_manager.project_changed.assert_not_called()
+    control.window.segmentationResultsChanged.emit.assert_not_called()
 
     child = history.add_candidate(session.completed_candidate())
     control._edit_session = SegmentationEditSession(child)
@@ -59,5 +64,6 @@ def test_unaccepted_edits_cannot_take_review_from_the_saved_revision():
     assert control._edit_session.selected_ids == {42}
     np.testing.assert_array_equal(child.result.output.labels, labels)
     control.window.project_state_manager.project_changed.assert_called_once()
+    control.window.segmentationResultsChanged.emit.assert_called_once_with()
     checkbox.deleteLater()
     app.processEvents()

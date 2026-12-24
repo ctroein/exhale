@@ -5,6 +5,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from html import escape
 from pathlib import Path
 from time import strftime
@@ -26,9 +27,10 @@ from ..data.projectdata import (
 from ..data.segmentation import SegmentationPostprocessing
 from ..data.segmentationediting import SegmentationEditSession
 from ..data.source_refs import SourceUnavailableError
-from ..model_settings import model_directory
+from ..model_settings import model_directory, selected_checkpoint
 from ..project.projectmanager import EXPORT_DIRECTORY_SETTING
 from .boundaryfitting import fit_outline
+from .napari_export import ViewerControls, export_napari_view
 from .segmentation_options_dialog import SegmentationOptionsDialog
 from .segmentationbatch import SegmentationBatchController
 from .segmentationio import publish_segmentation_with_status
@@ -67,7 +69,9 @@ class AnalysisController(QtCore.QObject):
         self._edit_shortcuts = []
         self._editing_help_dialog = None
         self._viewer_canvas = None
-        window.napariWidget.installEventFilter(self)
+        self.view_controls = ViewerControls(
+            window, window.napariWidget, window.analysisFit, window.analysisSaveView, "segmentation"
+        )
         for method in SEGMENTATION_METHODS:
             window.analysisPipelineComboBox.addItem(method.name, method.method_id)
             reason = method.unavailable_reason()
@@ -89,6 +93,7 @@ class AnalysisController(QtCore.QObject):
         window.analysisPipelineComboBox.setCurrentIndex(available_index)
 
         self.settings_dialog = SegmentationOptionsDialog(window)
+        self.settings_dialog.cellpose3Checkpoint.activated.connect(self._pick_cellpose3_checkpoint)
         self.restore_project_method()
         for spinbox in (window.analysisExpansion, window.analysisMinimumArea):
             option = QtWidgets.QStyleOptionSpinBox()
@@ -111,11 +116,15 @@ class AnalysisController(QtCore.QObject):
         window.analysisRestoreMask.clicked.connect(self._restore_mask)
         window.analysisKeepMask.toggled.connect(self._keep_mask)
         window.analysisReviewedForTraining.toggled.connect(self._review_mask)
-        window.analysisAddClustering.clicked.connect(self._add_clustering_layer)
+        self._layer_menu = QtWidgets.QMenu(window.analysisAddLayer)
+        self._layer_submenus = {
+            name: self._layer_menu.addMenu(name)
+            for name in ("Element maps", "Segmentation masks", "Clustering results", "Annotations")
+        }
+        self._layer_menu.aboutToShow.connect(self._populate_layer_menu)
+        window.analysisAddLayer.setMenu(self._layer_menu)
         window.clusteringResultsChanged.connect(self._clustering_results_changed)
-        window.analysisLayerList.removeClusteringRequested.connect(self._remove_clustering_layer)
-        window.analysisAddComparison.clicked.connect(self._add_comparison)
-        window.analysisComparisonCombo.currentIndexChanged.connect(self._update_comparison_controls)
+        window.analysisLayerList.removeLabelOverlayRequested.connect(self._remove_label_overlay)
         window.analysisProcessingTabs.currentChanged.connect(self._processing_tab_changed)
         self._tool_buttons = {
             "select": window.analysisToolSelect,
@@ -161,7 +170,6 @@ class AnalysisController(QtCore.QObject):
         window.analysisMinimumArea.valueChanged.connect(self._postprocessing_changed)
         window.analysisExpansion.valueChanged.connect(self._postprocessing_changed)
         window.analysisShowOverview.clicked.connect(self._show_overview)
-        window.analysisAddReference.clicked.connect(self._add_reference)
         window.analysisLayerList.removeRequested.connect(self._remove_reference)
         window.analysisLayerList.removeComparisonRequested.connect(self._remove_comparison)
         self._area_plot = pg.PlotWidget()
@@ -289,7 +297,7 @@ class AnalysisController(QtCore.QObject):
                 button.setChecked(checked)
             button.setEnabled(candidate is not None and self.worker is None)
         selector.setEnabled(candidate is not None and self.worker is None)
-        self._refresh_comparison_choices()
+        self._update_layer_menu_button()
         self._update_review_control()
 
     def refresh_mask_markers(self):
@@ -771,7 +779,7 @@ class AnalysisController(QtCore.QObject):
             selector = self.window.analysisMaskCombo
             selector.setItemText(selector.findData(identity), name)
             self._mask_name_edit.setModified(False)
-            self._refresh_comparison_choices()
+            self._update_layer_menu_button()
             self.window.project_state_manager.project_changed()
 
     def _keep_mask(self, keep):
@@ -801,35 +809,10 @@ class AnalysisController(QtCore.QObject):
         self.refresh_mask_markers()
         self._update_review_control()
         self.window.project_state_manager.project_changed()
+        self.window.segmentationResultsChanged.emit()
 
-    def _refresh_comparison_choices(self):
-        """List other saved masks, including comparisons restored with the project."""
-        selector = self.window.analysisComparisonCombo
-        previous = selector.currentData()
+    def _add_comparison(self, key):
         history = self._history()
-        with QtCore.QSignalBlocker(selector):
-            selector.clear()
-            if history is not None:
-                for candidate in history.candidates.values():
-                    if candidate.candidate_id != history.active_id:
-                        selector.addItem(self._mask_name(candidate), candidate.candidate_id)
-            index = selector.findData(previous)
-            if index >= 0:
-                selector.setCurrentIndex(index)
-        selector.setEnabled(selector.count() > 0 and self.worker is None)
-        self._update_comparison_controls()
-
-    def _update_comparison_controls(self):
-        history = self._history()
-        key = self.window.analysisComparisonCombo.currentData()
-        candidate = None if history is None else history.candidates.get(key)
-        self.window.analysisAddComparison.setEnabled(
-            self.worker is None and candidate is not None and not candidate.compare
-        )
-
-    def _add_comparison(self):
-        history = self._history()
-        key = self.window.analysisComparisonCombo.currentData()
         if history is None or key not in history.candidates or key == history.active_id:
             return
         if not history.candidates[key].compare:
@@ -851,7 +834,7 @@ class AnalysisController(QtCore.QObject):
         active = self.current_candidate()
         if self.naparihelper is not None and active is not None:
             self.show_result(active.result, fit=False)
-        self._refresh_comparison_choices()
+        self._update_layer_menu_button()
         self.window.project_state_manager.project_changed()
 
     def _comparisons(self):
@@ -891,8 +874,52 @@ class AnalysisController(QtCore.QObject):
         method_id = self.current_method_id()
         if method_id is not None and segmentation_method(method_id).has_options:
             self.settings_dialog.set_method(method_id)
+            self.refresh_cellpose3_checkpoint()
             self.settings_dialog.show()
             self.settings_dialog.raise_()
+
+    def refresh_cellpose3_checkpoint(self):
+        """Show the current project's next-run choice in Cellpose 3 options."""
+        project = self.window.project_data
+        path = selected_checkpoint(project, self.window.project_dir, "cellpose3")
+        self.settings_dialog.set_checkpoint(path)
+
+    def select_cellpose3_checkpoint(self, path):
+        """Set the project-wide checkpoint for future Cellpose 3 runs."""
+        window = self.window
+        stored = None
+        if path is not None:
+            path = Path(path).expanduser().resolve()
+            stored = str(path)
+            if window.project_dir is not None:
+                root = Path(window.project_dir).resolve()
+                if path.is_relative_to(root):
+                    stored = path.relative_to(root).as_posix()
+        if window.project_data.cellpose3_checkpoint != stored:
+            window.project_data.cellpose3_checkpoint = stored
+            window.project_state_manager.project_changed()
+        self.refresh_cellpose3_checkpoint()
+
+    def _pick_cellpose3_checkpoint(self, index):
+        choice = self.settings_dialog.cellpose3Checkpoint.itemData(index)
+        if choice == "distributed":
+            self.select_cellpose3_checkpoint(None)
+        elif choice == "browse":
+            window = self.window
+            root = (
+                model_directory(window.settings)
+                if window.project_dir is None
+                else Path(window.project_dir) / "models"
+            )
+            filename = window.askFileName(
+                "Choose Cellpose 3 checkpoint",
+                filter="Cellpose checkpoints (*.pt *.pth);;All files (*)",
+                directory=str(root.parent if not root.is_dir() else root),
+            )
+            if filename:
+                self.select_cellpose3_checkpoint(filename)
+            else:
+                self.refresh_cellpose3_checkpoint()
 
     def eventFilter(self, watched, event):
         if (
@@ -903,24 +930,7 @@ class AnalysisController(QtCore.QObject):
         ):
             self.naparihelper.cancel_stroke()
             return True
-        if watched is self.window.napariWidget and event.type() in (
-            QtCore.QEvent.Type.Resize,
-            QtCore.QEvent.Type.Show,
-        ):
-            self._place_view_buttons()
         return super().eventFilter(watched, event)
-
-    def _place_view_buttons(self) -> None:
-        """Keep the view controls inside the Napari area's upper-right corner."""
-        margin = 6
-        spacing = 4
-        right = self.window.napariWidget.width() - margin
-        for button in (self.window.analysisFit, self.window.analysisSaveView):
-            button.adjustSize()
-            right -= button.width()
-            button.move(right, margin)
-            button.raise_()
-            right -= spacing
 
     def setup(self, *, initialize_view: bool = LOAD_NAPARI_EARLY) -> None:
         """Connect the tab and optionally initialize Napari eagerly."""
@@ -946,7 +956,7 @@ class AnalysisController(QtCore.QObject):
                 self.initialize_view()
             self._select_default_nuclei_channel()
             self.refresh_result_view()
-            self._refresh_comparison_choices()
+            self._update_layer_menu_button()
             self._update_overview(show=False)
             if self._display_result is not None:
                 self.naparihelper.update_reference_maps(
@@ -1021,7 +1031,7 @@ class AnalysisController(QtCore.QObject):
             shortcut.setContext(QtCore.Qt.WidgetWithChildrenShortcut)
             shortcut.activated.connect(button.click)
             self._edit_shortcuts.append(shortcut)
-        self._place_view_buttons()
+        self.view_controls.attach(self.naparihelper)
 
         _scale_font(window.analysisStatus, 0.8)
         window.analysisSampleComboBox.currentIndexChanged.connect(self.sample_changed)
@@ -1090,7 +1100,7 @@ class AnalysisController(QtCore.QObject):
             with QtCore.QSignalBlocker(self.window.analysisProcessingTabs):
                 self.window.analysisProcessingTabs.setCurrentWidget(self.window.analysisEditingPage)
         self.update_channels()
-        self._refresh_reference_choices()
+        self._update_layer_menu_button()
         self._refresh_masks()
         self._load_method_parameters()
         candidate = self.current_candidate()
@@ -1189,7 +1199,7 @@ class AnalysisController(QtCore.QObject):
             None,
             self._preview_input(),
             self._reference_maps(refs),
-            clustering_layers=self._clustering_layers(
+            label_overlays=self._label_overlays(
                 None if preview is None else preview.layer_settings
             ),
             fit=self._result_sample_id != sample_id or self.naparihelper.input_map is None,
@@ -1204,8 +1214,9 @@ class AnalysisController(QtCore.QObject):
         self._update_overview()
         self.update_layer_controls()
         self.window.analysisExport.setEnabled(False)
-        self.window.analysisSaveView.setEnabled(self.naparihelper.input_map is not None)
-        self._refresh_reference_choices()
+        self.window.analysisSaveView.setEnabled(bool(self.naparihelper.user_layers()))
+        self.view_controls.refresh()
+        self._update_layer_menu_button()
         self._update_edit_controls()
 
     def show_result(self, result: SegmentationResult, *, fit=True) -> None:
@@ -1227,7 +1238,7 @@ class AnalysisController(QtCore.QObject):
             self._reference_maps(result.reference_refs),
             fit=fit,
             comparisons=self._comparisons(),
-            clustering_layers=self._clustering_layers(result.layer_settings),
+            label_overlays=self._label_overlays(result.layer_settings),
             edit_session=self._edit_session if self._editing_mode() else None,
         )
         self.naparihelper.apply_layer_settings(result.layer_settings)
@@ -1243,10 +1254,11 @@ class AnalysisController(QtCore.QObject):
         window.analysisPostprocessing.setEnabled(self.worker is None and not self._editing_mode())
         self._update_edit_controls()
         self._update_overview()
-        self._refresh_reference_choices()
+        self._update_layer_menu_button()
         self.update_layer_controls()
         window.analysisExport.setEnabled(True)
         window.analysisSaveView.setEnabled(True)
+        self.view_controls.refresh()
 
     def _preview_input(self):
         """Read the selected input for inspection before a method has produced labels."""
@@ -1265,7 +1277,7 @@ class AnalysisController(QtCore.QObject):
                 preview.input_ref = self.window.analysisChNuclei.currentData()
                 self.window.project_state_manager.project_changed()
             self.clear_result_view()
-        self._refresh_reference_choices()
+        self._update_layer_menu_button()
         self._refresh_masks(rebuild=False)
 
     def _reference_refs(self):
@@ -1287,23 +1299,78 @@ class AnalysisController(QtCore.QObject):
             )
         return previews.get(sample.sample_id, {}).get(method)
 
-    def _refresh_reference_choices(self):
-        """Offer sample-local maps not already present as input or reference layers."""
-        selector = self.window.analysisReferenceCombo
-        previous = selector.currentData()
+    def _update_layer_menu_button(self):
+        self.window.analysisAddLayer.setEnabled(
+            self.worker is None
+            and self.naparihelper is not None
+            and self.current_sample() is not None
+        )
+
+    def _populate_layer_menu(self):
+        """Offer layers for the current sample, excluding ones already in the viewer."""
+        sample = self.current_sample()
+        if sample is None:
+            return
         excluded = {*self._reference_refs(), self.window.analysisChNuclei.currentData()}
-        with QtCore.QSignalBlocker(selector):
-            selector.clear()
-            sample = self.current_sample()
-            if sample is not None:
-                for channel in sorted(sample.channels.values(), key=lambda c: c.name.casefold()):
-                    if channel.ref not in excluded:
-                        selector.addItem(channel.name, channel.ref)
-            index = selector.findData(previous)
-            if index >= 0:
-                selector.setCurrentIndex(index)
-        self.window.analysisAddReference.setEnabled(selector.count() > 0 and self.worker is None)
-        self._refresh_clustering_choices()
+        settings = self._overlay_settings()
+        added = {} if settings is None else settings.layers
+        history = self._history()
+        groups = (
+            (
+                "Element maps",
+                (
+                    (channel.name, partial(self._add_reference, channel.ref))
+                    for channel in sorted(sample.channels.values(), key=lambda c: c.name.casefold())
+                    if channel.ref not in excluded
+                ),
+            ),
+            (
+                "Segmentation masks",
+                (
+                    (
+                        self._mask_name(candidate),
+                        partial(self._add_comparison, candidate.candidate_id),
+                    )
+                    for candidate in (() if history is None else history.candidates.values())
+                    if candidate.candidate_id != history.active_id and not candidate.compare
+                ),
+            ),
+            (
+                "Clustering results",
+                (
+                    (name, partial(self._add_label_overlay, key))
+                    for key, name, _labels in self._available_clustering_layers().values()
+                    if key not in added
+                ),
+            ),
+            (
+                "Annotations",
+                (
+                    (name, partial(self._add_label_overlay, key))
+                    for key, name, _labels in self._available_annotation_layers().values()
+                    if key not in added
+                ),
+            ),
+        )
+        for name, entries in groups:
+            submenu = self._layer_submenus[name]
+            submenu.clear()
+            for label, callback in entries:
+                submenu.addAction(label.replace("&", "&&"), callback)
+            if name == "Annotations":
+                if not submenu.isEmpty():
+                    submenu.addSeparator()
+                submenu.addAction(
+                    "Import region annotation…",
+                    partial(self._import_annotation_layer, sample.sample_id),
+                )
+            submenu.setEnabled(not submenu.isEmpty())
+
+    def _import_annotation_layer(self, sample_id):
+        annotation = self.window.source_manager.import_region_annotation(sample_id)
+        sample = self.current_sample()
+        if annotation is not None and sample is not None and sample.sample_id == sample_id:
+            self._add_label_overlay(f"annotation:{annotation.annotation_id}")
 
     def _available_clustering_layers(self):
         """Resolve one element overlay from the project's downstream clustering method."""
@@ -1323,34 +1390,32 @@ class AnalysisController(QtCore.QObject):
                 available[identity] = (identity, channel.name, channel.cluster_labels)
         return available
 
-    def _clustering_settings(self):
+    def _overlay_settings(self):
         if self._display_result is not None:
             return self._display_result.layer_settings
         preview = self._preview()
         return None if preview is None else preview.layer_settings
 
-    def _clustering_layers(self, settings):
-        available = self._available_clustering_layers()
+    def _available_annotation_layers(self):
+        sample = self.current_sample()
+        if sample is None:
+            return {}
+        return {
+            f"annotation:{annotation.annotation_id}": (
+                f"annotation:{annotation.annotation_id}",
+                annotation.name,
+                annotation.labels,
+            )
+            for annotation in sample.region_annotations.values()
+        }
+
+    def _label_overlays(self, settings):
+        available = self._available_clustering_layers() | self._available_annotation_layers()
         return (
             []
             if settings is None
             else [available[key] for key in settings.layers if key in available]
         )
-
-    def _refresh_clustering_choices(self):
-        selector = self.window.analysisClusteringCombo
-        previous = selector.currentData()
-        settings = self._clustering_settings()
-        selected = {} if settings is None else settings.layers
-        with QtCore.QSignalBlocker(selector):
-            selector.clear()
-            for identity, (_key, name, _labels) in self._available_clustering_layers().items():
-                if identity not in selected:
-                    selector.addItem(name, identity)
-            index = selector.findData(previous)
-            if index >= 0:
-                selector.setCurrentIndex(index)
-        self.window.analysisAddClustering.setEnabled(selector.count() > 0 and self.worker is None)
 
     def _clustering_results_changed(self):
         if self.naparihelper is not None:
@@ -1359,11 +1424,9 @@ class AnalysisController(QtCore.QObject):
                 self.show_result(self._display_result, fit=False)
             else:
                 self.clear_result_view()
-        self._refresh_clustering_choices()
 
-    def _add_clustering_layer(self):
-        identity = self.window.analysisClusteringCombo.currentData()
-        if identity is None or self.naparihelper is None:
+    def _add_label_overlay(self, identity):
+        if self.naparihelper is None:
             return
         self._layer_settings_changed()
         result = self._display_result or self._preview(create=True)
@@ -1375,19 +1438,23 @@ class AnalysisController(QtCore.QObject):
             opacity=0.6,
             blending=self.naparihelper.BLENDING_NORMAL,
             color=color.getRgbF(),
-            label_mode=self.naparihelper.LABEL_MONOCHROME,
+            label_mode=(
+                self.naparihelper.LABEL_CATEGORICAL
+                if identity.startswith("annotation:")
+                else self.naparihelper.LABEL_MONOCHROME
+            ),
         )
-        self._redraw_clustering_layers()
+        self._redraw_label_overlays()
 
-    def _remove_clustering_layer(self, identity):
+    def _remove_label_overlay(self, identity):
         self._layer_settings_changed()
-        settings = self._clustering_settings()
+        settings = self._overlay_settings()
         if settings is not None:
             settings.layers.pop(identity, None)
             settings.order = tuple(key for key in settings.order if key != identity)
-        self._redraw_clustering_layers()
+        self._redraw_label_overlays()
 
-    def _redraw_clustering_layers(self):
+    def _redraw_label_overlays(self):
         if self._display_result is not None:
             self.show_result(self._display_result, fit=False)
         else:
@@ -1405,10 +1472,8 @@ class AnalysisController(QtCore.QObject):
                 continue
         return maps
 
-    def _add_reference(self):
-        ref = self.window.analysisReferenceCombo.currentData()
-        if ref is not None:
-            self._set_reference_refs((*self._reference_refs(), ref))
+    def _add_reference(self, ref):
+        self._set_reference_refs((*self._reference_refs(), ref))
 
     def _remove_reference(self, ref):
         self._set_reference_refs(tuple(item for item in self._reference_refs() if item != ref))
@@ -1442,7 +1507,7 @@ class AnalysisController(QtCore.QObject):
             self.clear_result_view()
             preview.layer_settings = self.naparihelper.layer_settings()
             self.window.project_state_manager.project_changed()
-        self._refresh_reference_choices()
+        self._update_layer_menu_button()
 
     def _postprocessing_changed(self, _value):
         """Recompute the disposable filtered result while preserving layer presentation."""
@@ -1549,11 +1614,7 @@ class AnalysisController(QtCore.QObject):
             return
         candidate = self.current_candidate()
         result = None if candidate is None else candidate.result
-        if (
-            result is None
-            and self._display_result is None
-            and self.naparihelper.input_map is not None
-        ):
+        if result is None and self._display_result is None and self.naparihelper.user_layers():
             preview = self._preview(create=True)
             if preview is not None:
                 preview.input_ref = self.window.analysisChNuclei.currentData()
@@ -1659,15 +1720,10 @@ class AnalysisController(QtCore.QObject):
             window.analysisMaskName,
             window.analysisRemoveMask,
             window.analysisRestoreMask,
-            window.analysisComparisonCombo,
-            window.analysisAddComparison,
-            window.analysisClusteringCombo,
-            window.analysisAddClustering,
             window.analysisSampleComboBox,
             window.analysisChNuclei,
             window.analysisOptions,
-            window.analysisReferenceCombo,
-            window.analysisAddReference,
+            window.analysisAddLayer,
             self.settings_dialog,
         ):
             widget.setEnabled(not busy)
@@ -1700,7 +1756,7 @@ class AnalysisController(QtCore.QObject):
         self._update_edit_controls()
         if not busy:
             self._refresh_masks(incremental=preserve_view)
-            self._refresh_reference_choices()
+            self._update_layer_menu_button()
 
     def _model_progress(self, phase, completed, total) -> None:
         """Show bounded transfer/checksum progress using the existing progress bar."""
@@ -1821,6 +1877,7 @@ class AnalysisController(QtCore.QObject):
             image,
             parameters=parameters,
             model_directory=model_directory(window.settings),
+            model_path=selected_checkpoint(window.project_data, window.project_dir, method_id),
         )
         worker.moveToThread(thread)
         worker.progress.connect(self._append_status)
@@ -1959,27 +2016,7 @@ class AnalysisController(QtCore.QObject):
             QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(output.parent)))
 
     def save_current_view(self) -> None:
-        """Save the currently displayed segmentation canvas as a PNG image."""
-        if self.naparihelper is None or not self.naparihelper.user_layers():
-            return
-        window = self.window
-        directory = window.project_manager.default_export_directory()
-        if directory is None:
-            return
-        filename = window.askFileName(
-            "Save current view",
-            filter="PNG image (*.png)",
-            settingname=EXPORT_DIRECTORY_SETTING,
-            save=True,
-            directory=directory,
-            defaultfilename="segmentation.png",
-        )
-        if filename is None:
-            return
-        try:
-            self.naparihelper.qtwidget.screenshot(path=filename, flash=True)
-        except Exception as exc:
-            window.show_error("Saving the current view failed", str(exc))
+        export_napari_view(self.window, self.naparihelper, "segmentation")
 
     def clear_project(self) -> None:
         """Clear controller-owned derived display state for a new project."""

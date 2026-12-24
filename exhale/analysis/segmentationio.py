@@ -13,6 +13,7 @@ import h5py
 import numpy as np
 import pandas as pd
 
+from ..data.clustering import DEFAULT_CLUSTERING_METHOD
 from ..data.segmentation import SegmentationOutput
 from ..data.segmentationhistory import SegmentationCandidate, SegmentationHistory
 from ..fileio import create_staging_file
@@ -24,6 +25,8 @@ if TYPE_CHECKING:
 SEGMENTATION_DIRECTORY = "segmentation"
 SEGMENTATION_FORMAT = "exhale-segmentation"
 SEGMENTATION_VERSION = 1
+CLUSTERING_DIRECTORY = "element-clusters"
+_RETIRED_CLUSTERING_METHODS = ("intensity-partition", "cutoff-proximity", "tomato", "hdbscan")
 
 
 def result_relative_path(sample_id: str, method_id: str = "stardist") -> Path:
@@ -119,12 +122,53 @@ def publish_segmentation_with_status(
     return candidate, existing is not None
 
 
-def clustering_relative_path(sample_id: str, method_id="intensity-partition") -> Path:
+def clustering_relative_path(sample_id: str, method_id=DEFAULT_CLUSTERING_METHOD) -> Path:
     """Return the independent element-clustering sidecar location."""
     for value in (sample_id, method_id):
         if not value or Path(value).name != value or value in (".", ".."):
             raise ValueError("Invalid clustering path identity")
-    return Path("element-clusters") / method_id / f"{sample_id}.h5"
+    return Path(CLUSTERING_DIRECTORY) / method_id / f"{sample_id}.h5"
+
+
+def remove_retired_clustering_sidecars(project_dir: str | Path) -> None:
+    """Release recognized retired Exhale files within the project's clustering directory."""
+    root = Path(project_dir) / CLUSTERING_DIRECTORY
+    if root.is_symlink():
+        return
+    for subdirectory in ("", *_RETIRED_CLUSTERING_METHODS):
+        folder = root / subdirectory
+        methods = (subdirectory,) if subdirectory else _RETIRED_CLUSTERING_METHODS
+        if subdirectory in ("", "intensity-partition"):
+            methods += (CLUSTERING_DIRECTORY,)
+        try:
+            if folder.is_symlink() or not folder.is_dir():
+                continue
+            paths = tuple(folder.glob("*.h5"))
+        except OSError:
+            continue
+        for path in paths:
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                with h5py.File(path, "r") as handle:
+                    method = handle.attrs.get("method_id")
+                    if isinstance(method, bytes):
+                        method = method.decode("utf-8")
+                    retired = (
+                        handle.attrs.get("format") == SEGMENTATION_FORMAT
+                        and "elements" in handle
+                        and isinstance(method, str)
+                        and method in methods
+                    )
+                if retired:
+                    path.unlink(missing_ok=True)
+            except (OSError, ValueError):
+                continue
+        if folder != root:
+            try:
+                folder.rmdir()
+            except OSError:
+                pass
 
 
 def _write_optional_array(group, name, value) -> None:

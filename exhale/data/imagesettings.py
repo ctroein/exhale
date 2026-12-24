@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Composition settings, layouts, colours, and channel overrides for images."""
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from enum import Enum
 
 import numpy as np
@@ -100,10 +100,15 @@ class ImageSettings:
     PRESENTATION_FIELDS = (
         "layout",
         "scalebar",
+        "scale_corner",
+        "font_ratio",
+        "channel_panels",
         "scalebarColor",
         "scalebarBgColor",
         "scalebarBgAlpha",
-        "fontsize",
+        "font_family",
+        "width_mm",
+        "height_mm",
         "borderColor",
         "borderWidth",
         "panelLabels",
@@ -123,10 +128,19 @@ class ImageSettings:
         self.sample_source_ids = tuple(sample_source_ids)
         self.layout = Layouts.IL
         self.scalebar = Scalebars.LL
+        self.scale_corner = Scalebars.LL
+        self.plot_scale_bars = {
+            key: True for key in ("element-maps", "element-clusters", "segmentation")
+        }
+        self.frame = None  # x, y, width, height in sample pixels, or the whole sample
+        self.font_ratio = 0.02  # font em size as a fraction of figure width
+        self.channel_panels = False
         self.scalebarColor = [1.0, 1.0, 0.0]
         self.scalebarBgColor = [0.0, 0.0, 0.0]
         self.scalebarBgAlpha = None
-        self.fontsize = 11
+        self.font_family = "DejaVu Sans"
+        self.width_mm = None
+        self.height_mm = None
         self.borderColor = np.zeros(3)
         self.borderWidth = 9
         self.panelLabels = True
@@ -147,6 +161,7 @@ class ImageSettings:
     def copyForSample(self, name, sample_id, source_ids):
         "Return an empty image initialized from these composition settings."
         image = deepcopy(self)
+        image.frame = None
         image.name = name
         image.sample_id = sample_id
         image.sample_source_ids = tuple(source_ids)
@@ -167,11 +182,21 @@ class ImageSettings:
             raise ValueError(f"Expected Layouts, not {type(layout)}")
         self.layout = layout
 
+    def for_plot(self, key):
+        """Share calibration and appearance while selecting one plot's visibility."""
+        if key is None:
+            return self
+        settings = copy(self)
+        settings.scalebar = self.scale_corner if self.plot_scale_bars[key] else Scalebars.NONE
+        return settings
+
     def setScalebar(self, sb: Scalebars):
         "Set scalebar position"
         if not isinstance(sb, Scalebars):
             raise ValueError(f"Expected Scalebars, not {type(sb)}")
         self.scalebar = sb
+        if sb != Scalebars.NONE:
+            self.scale_corner = sb
 
     def setColorscheme(self, cs: Colorschemes):
         "Set the colorscheme and possibly copy custom colors"
@@ -219,12 +244,6 @@ class ImageSettings:
 
     def setPanelLabelColor(self, color):
         self.panelLabelColor = color
-
-    def setFontsize(self, size):
-        self.fontsize = size
-
-    def setDPI(self, dpi):
-        self.dpi = dpi
 
     def setLabels(self, panelLabels, elementLabels):
         self.panelLabels = panelLabels

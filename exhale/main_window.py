@@ -13,7 +13,10 @@ from . import appearance, application_name, application_title, icons
 from .analysis.clustering_controller import ClusteringController
 from .analysis.controller import AnalysisController
 from .analysis.correlation_controller import CorrelationController
+from .analysis.pca_controller import PcaController
+from .analysis.region_controller import RegionMeasurementController
 from .data.projectdata import ProjectData
+from .edit_controller import EditController
 from .exceptiondialog import ExceptionDetailsDialog, ExceptionDialog
 from .imaging.element_controller import ElementController
 from .imaging.image_controller import ImageController
@@ -45,8 +48,11 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
     """Own the application shell and coordinate feature-specific controllers."""
 
     channelsChanged = QtCore.Signal()
+    scaleBarChanged = QtCore.Signal(object)  # ImageSettings, or None for project calibration
     segmentationResultsChanged = QtCore.Signal()
     clusteringResultsChanged = QtCore.Signal()
+    regionAnnotationsChanged = QtCore.Signal()
+    regionRingWidthChanged = QtCore.Signal()
 
     def __init__(self, parent=None, *, initialize_analysis_view=True):
         super().__init__(parent)
@@ -74,6 +80,9 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.actionOpenProject.triggered.connect(self.project_manager.open_project)
         self.actionSaveProject.triggered.connect(self.project_manager.save_project)
         self.actionExportTraining.triggered.connect(self.project_manager.export_training_data)
+        self.actionTrainSegmentation.triggered.connect(
+            self.project_manager.train_segmentation_model
+        )
         self.actionSettings.triggered.connect(self.show_settings)
         self.actionAbout.triggered.connect(self.showAbout)
         self.actionQuit.triggered.connect(self.close)
@@ -90,6 +99,9 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.analysis_controller = AnalysisController(self)
         self.clustering_controller = ClusteringController(self)
         self.correlation_controller = CorrelationController(self)
+        self.pca_controller = PcaController(self)
+        self.region_controller = RegionMeasurementController(self)
+        self.edit_controller = EditController(self)
 
         self.element_controller.setup()
         self.image_controller.setup()
@@ -208,6 +220,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.analysis_controller.shutdown()
         self.clustering_controller.shutdown()
         self.correlation_controller.shutdown()
+        self.pca_controller.shutdown()
+        self.region_controller.shutdown()
         self.update_controller.shutdown()
         self._save_splitter_states()
         current_tab = self.tabWidget.currentWidget()
@@ -236,6 +250,7 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 self.elementScatterTab,
                 (1, 3),
             ),
+            "element_pca": (self.elementPcaSplitter, self.elementPcaTab, (1, 3)),
             "sample_similarities": (
                 self.sampleSimilaritySplitter,
                 self.sampleSimilarityTab,
@@ -313,26 +328,24 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         self.analysisRun.setIcon(icons.icon(icons.IconName.START))
         self.analysisBatch.setIcon(icons.icon(icons.IconName.BATCH))
         self.analysisAbort.set_icon_name(icons.IconName.STOP)
-        self.analysisAddReference.setIcon(icons.icon(icons.IconName.ADD_LAYER))
-        self.analysisAddClustering.setIcon(icons.icon(icons.IconName.ADD_LAYER))
-        self.analysisAddComparison.setIcon(icons.icon(icons.IconName.ADD_LAYER))
+        self.analysisAddLayer.setIcon(icons.icon(icons.IconName.ADD_LAYER))
         self.addImageButton.set_icon_name(icons.IconName.ADD_IMAGE)
         self.deleteImageButton.set_icon_name(icons.IconName.DELETE)
         self.showSingleElementButton.set_icon_name(icons.IconName.ELEMENT)
-        self.composeSave.setIcon(icons.icon(icons.IconName.IMAGE))
-        self.copyElementCorrelationTable.setIcon(icons.icon(icons.IconName.COPY))
-        self.copySampleSimilarityTable.setIcon(icons.icon(icons.IconName.COPY))
-        self.copyClusterDistanceTable.setIcon(icons.icon(icons.IconName.COPY))
-        self.saveElementCorrelationPlot.setIcon(icons.icon(icons.IconName.SCREENSHOT))
-        self.saveClusterDistancePlot.setIcon(icons.icon(icons.IconName.SCREENSHOT))
-        self.saveElementScatterPlot.setIcon(icons.icon(icons.IconName.SCREENSHOT))
-        self.saveSampleSimilarityPlot.setIcon(icons.icon(icons.IconName.SCREENSHOT))
+        self.pcaExportScree.set_icon_name(icons.IconName.SCREENSHOT)
+        self.copyElementCorrelationTable.set_icon_name(icons.IconName.COPY)
+        self.copySampleSimilarityTable.set_icon_name(icons.IconName.COPY)
+        self.copyClusterDistanceTable.set_icon_name(icons.IconName.COPY)
+        self.saveElementCorrelationPlot.set_icon_name(icons.IconName.SCREENSHOT)
+        self.saveClusterDistancePlot.set_icon_name(icons.IconName.SCREENSHOT)
+        self.saveElementScatterPlot.set_icon_name(icons.IconName.SCREENSHOT)
+        self.saveSampleSimilarityPlot.set_icon_name(icons.IconName.SCREENSHOT)
         self.analysisSaveView.set_icon_name(icons.IconName.SCREENSHOT)
         self.analysisFit.set_icon_name(icons.IconName.MAXIMIZE)
-        self.clusteringOptions.setIcon(icons.icon(icons.IconName.ADJUSTMENTS))
         self.clusteringRun.setIcon(icons.icon(icons.IconName.START))
         self.clusteringBatch.setIcon(icons.icon(icons.IconName.BATCH))
         self.clusteringAbort.setIcon(icons.icon(icons.IconName.STOP))
+        self.clusteringUseForAnalysis.set_icon_name(icons.IconName.CHECKMARK)
         self.clusteringRemove.set_icon_name(icons.IconName.DELETE)
         self.clusteringSaveView.set_icon_name(icons.IconName.SCREENSHOT)
         self.clusteringFit.set_icon_name(icons.IconName.MAXIMIZE)
@@ -371,6 +384,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
                 "dark" if appearance.is_dark() else "light"
             )
         self.correlation_controller.reload_appearance()
+        self.pca_controller.reload_appearance()
+        self.clustering_controller.reload_morphology_appearance()
         if self.analysis_controller.naparihelper is not None:
             self.analysis_controller.naparihelper.set_theme(
                 "dark" if appearance.is_dark() else "light"
@@ -443,7 +458,8 @@ class MainWindow(QtWidgets.QMainWindow, Ui_MainWindow):
         information = QtWidgets.QLabel(
             f"""
 <p>{application_name} was created at Lund University and MAX IV.</p>
-<p>© 2023–2026 Carl Troein, Tom Delaire, Bryan Falcones &amp; Emanuel Larsson.<br>
+<p>© 2023–2026 Carl Troein, Tom Delaire, Bryan Falcones, Nils Norlin,<br>
+Emanuel Larsson &amp; Karina Thånell.<br>
 Licensed under the MIT License.</p>
 <p><a href="https://github.com/ctroein/exhale">Project page on GitHub</a> –
 <a href="https://www.vr.se/english/swecris.html?project=2023-02821_Vinnova#/"
@@ -490,6 +506,9 @@ Licensed under the MIT License.</p>
     def clear_project(self):
         self.analysis_controller.batch.shutdown()
         self.clustering_controller.shutdown()
+        self.correlation_controller.shutdown()
+        self.pca_controller.shutdown()
+        self.region_controller.shutdown()
         # Close open files first
         self.source_manager.close_source_handles()
 
@@ -512,6 +531,7 @@ Licensed under the MIT License.</p>
 
     def refresh_project_ui(self):
         self.analysis_controller.restore_project_method()
+        self.analysis_controller.refresh_cellpose3_checkpoint()
         self.element_controller.refresh_sample_selector()
         # Rebuild any dependent controls
         self.channelsChanged.emit()

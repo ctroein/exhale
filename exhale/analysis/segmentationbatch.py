@@ -8,7 +8,7 @@ from qtpy import QtCore, QtWidgets
 
 from ..data.projectdata import SegmentationLayerSettings, SegmentationResult
 from ..data.segmentation import SegmentationPostprocessing
-from ..model_settings import model_directory
+from ..model_settings import model_directory, selected_checkpoint
 from .analysisworker import AnalysisWorker
 from .segmentationio import publish_segmentation_with_status
 
@@ -81,6 +81,7 @@ class SegmentationBatchController(QtCore.QObject):
             method_id=method_id,
             parameters=self.parameters,
             model_directory=model_directory(self.window.settings),
+            model_path=selected_checkpoint(self.project, self.project_dir, method_id),
         )
         worker.moveToThread(thread)
 

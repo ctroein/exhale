@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import numpy as np
 import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
 from .. import icons
-from ..data.plotsettings import MatrixPlotSettings
+from ..data.plotsettings import CorrelationMethod, CorrelationRegion, MatrixPlotSettings
 from ..tooltips import SCATTER_FIT
-from ..widgets import IconToolButton
+from ..widgets import IconToolButton, PlotControls
+from .chart_export import DENSITY_LABEL, DENSITY_STOPS, TREND_COLOR
 from .correlations import (
     CorrelationMatrix,
-    DensityGrid,
     SampleSimilarityMatrix,
-    interpolated_density,
 )
 from .matrixplots import (
     CORRELATION_COLOR_STOPS,
@@ -32,13 +33,14 @@ from .matrixplots import (
 MatrixResult = CorrelationMatrix | SampleSimilarityMatrix
 
 
-def _color_map(stops: tuple[ColorStop, ...]) -> pg.ColorMap:
+def matrix_color_map(stops: tuple[ColorStop, ...]) -> pg.ColorMap:
+    """Convert shared matrix colour stops for a pyqtgraph item."""
     positions = np.fromiter((stop.position for stop in stops), dtype=np.float64)
     colors = np.asarray([stop.color for stop in stops], dtype=np.ubyte)
     return pg.ColorMap(positions, colors)
 
 
-def _plot_background(palette: QtGui.QPalette) -> QtGui.QColor:
+def plot_background(palette: QtGui.QPalette) -> QtGui.QColor:
     if palette.color(QtGui.QPalette.Window).lightness() < 128:
         return QtGui.QColor("black")
     return palette.color(QtGui.QPalette.Base)
@@ -50,15 +52,19 @@ def _density_background(palette: QtGui.QPalette) -> QtGui.QColor:
     return QtGui.QColor("white")
 
 
-class _MatrixColorBarItem(pg.ColorBarItem):
-    """Keep a layout-managed color bar aligned with a matrix rectangle."""
+class PlotColorBar(pg.ColorBarItem):
+    """Place the label beyond the right ticks and optionally align to matrix bounds."""
 
     def __init__(self, *args, **kwargs):
         self._matrix_vertical_extent: tuple[float, float] | None = None
         self._right_label_left_offset = 0.0
         super().__init__(*args, **kwargs)
 
-    def set_right_label_left_offset(self, offset: float) -> None:
+    def set_label_spacing(self, tick_gap: float, offset: float) -> None:
+        """Reserve room for the tick text and the rotated label."""
+        axis = self.getAxis("right")
+        axis.setStyle(tickTextOffset=round(tick_gap))
+        axis.setWidth(round(offset + axis.label.boundingRect().height()))
         self._right_label_left_offset = offset
         self._position_right_label()
 
@@ -134,18 +140,15 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         self.matrix_plot.installEventFilter(self)
         self.scatter_plot = pg.PlotWidget(self.stack)
         self.scatter_plot.hideButtons()
-        self.scatter_fit_button = IconToolButton(
-            icons.IconName.MAXIMIZE, self.scatter_plot.viewport()
-        )
-        self.scatter_fit_button.setToolTip(SCATTER_FIT)
-        self.scatter_fit_button.setAutoRaise(True)
-        self.scatter_fit_button.clicked.connect(lambda: self.scatter_plot.autoRange())
-        self.scatter_plot.getViewBox().sigResized.connect(self._place_scatter_fit_button)
         self.scatter_plot.installEventFilter(self)
         self.density_image = None
+        self.scatter_chart = None
+        self.point_image = None
+        self._trend_line = None
+        self._legend = None
         self._density_bar_inserted = False
         self.density_color_bar = pg.ColorBarItem(
-            values=(0.0, 1.0), label="log(1 + density)", interactive=False
+            values=(0.0, 1.0), label=DENSITY_LABEL, interactive=False
         )
         self.density_color_bar.setMinimumWidth(125)
         density_axis = self.density_color_bar.getAxis("left")
@@ -166,13 +169,14 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         matrix_item.hideAxis("left")
         matrix_item.hideAxis("bottom")
         matrix_item.layout.setContentsMargins(0, 0, 0, 0)
-        self.matrix_border = QtWidgets.QGraphicsRectItem()
+        self._cell_borders = False
+        self.matrix_border = QtWidgets.QGraphicsPathItem()
         self.matrix_border.setZValue(5)
         self.matrix_plot.addItem(self.matrix_border)
         self.matrix_plot.scene().sigMouseClicked.connect(self._matrix_clicked)
 
-        self.color_map = _color_map(CORRELATION_COLOR_STOPS)
-        self.color_bar = _MatrixColorBarItem(
+        self.color_map = matrix_color_map(CORRELATION_COLOR_STOPS)
+        self.color_bar = PlotColorBar(
             values=(-1.0, 1.0),
             colorMap=self.color_map,
             interactive=False,
@@ -227,12 +231,12 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         self._matrix_spec = spec
         if spec is None:
             self.image.clear()
-            self.matrix_border.setRect(QtCore.QRectF())
+            self.matrix_border.setPath(QtGui.QPainterPath())
             self._clear_axis_labels()
             self._matrix_bounds = QtCore.QRectF()
             self._matrix_content_bounds = QtCore.QRectF()
         else:
-            self.color_map = _color_map(spec.color_stops)
+            self.color_map = matrix_color_map(spec.color_stops)
             self.image.setLookupTable(self.color_map.getLookupTable(0.0, 1.0, 256))
             self.image.setLevels(spec.levels)
             self.color_bar.setColorMap(self.color_map)
@@ -244,7 +248,7 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
             size = len(spec.labels)
             matrix_rect = QtCore.QRectF(-0.5, -0.5, size, size)
             self.image.setRect(matrix_rect)
-            self.matrix_border.setRect(matrix_rect)
+            self.set_cell_borders(self._cell_borders)
             self._rebuild_axis_labels(spec.labels)
         self._rebuild_value_labels()
         self.show_matrix()
@@ -335,12 +339,7 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         size = len(spec.labels)
         metrics = QtGui.QFontMetrics(QtWidgets.QApplication.font())
         text = matrix_text_layout(spec, metrics.height(), metrics.horizontalAdvance)
-        color_bar_axis = self.color_bar.getAxis("right")
-        color_bar_axis.setStyle(tickTextOffset=round(text.color_bar_tick_gap))
-        self.color_bar.set_right_label_left_offset(text.color_bar_label_offset)
-        color_bar_axis.setWidth(
-            round(text.color_bar_label_offset + color_bar_axis.label.boundingRect().height())
-        )
+        self.color_bar.set_label_spacing(text.color_bar_tick_gap, text.color_bar_label_offset)
         matrix_layout = self.matrix_plot.getPlotItem().layout
         matrix_layout.setColumnFixedWidth(4, round(text.color_bar_matrix_gap))
         matrix_layout.activate()
@@ -441,21 +440,41 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         self._fit_pending = True
         QtCore.QTimer.singleShot(0, self._fit_matrix)
 
-    def _place_scatter_fit_button(self) -> None:
-        """Place the fit action inside the plot area's upper-left corner."""
-        corner = self.scatter_plot.mapFromScene(
-            self.scatter_plot.getViewBox().sceneBoundingRect().topLeft()
-        )
-        self.scatter_fit_button.adjustSize()
-        self.scatter_fit_button.move(corner + QtCore.QPoint(6, 6))
-        self.scatter_fit_button.raise_()
+    def set_cell_borders(self, enabled):
+        """Draw the outer frame and optional internal lines in matrix coordinates."""
+        self._cell_borders = enabled
+        if self._matrix_spec is None:
+            return
+        size = len(self._matrix_spec.labels)
+        path = QtGui.QPainterPath()
+        path.addRect(-0.5, -0.5, size, size)
+        if enabled:
+            for index in range(1, size):
+                edge = index - 0.5
+                path.moveTo(edge, -0.5)
+                path.lineTo(edge, size - 0.5)
+                path.moveTo(-0.5, edge)
+                path.lineTo(size - 0.5, edge)
+        self.matrix_border.setPath(path)
+
+    def install_controls(self, export_button, copy_button=None):
+        """Offer copy and export for matrices, fit and export for scatter plots."""
+        if copy_button is not None:
+            plot = self.matrix_plot
+            buttons = [export_button, copy_button]
+        else:
+            plot = self.scatter_plot
+            self.fit_button = IconToolButton(icons.IconName.MAXIMIZE, plot)
+            self.fit_button.setToolTip(SCATTER_FIT)
+            self.fit_button.clicked.connect(lambda: plot.autoRange())
+            buttons = [self.fit_button, export_button]
+        self.controls = PlotControls(plot, *buttons, view=plot.getViewBox())
 
     def eventFilter(self, watched, event):
         if watched is self.scatter_plot and event.type() in (
             QtCore.QEvent.Show,
             QtCore.QEvent.Resize,
         ):
-            self._place_scatter_fit_button()
             QtCore.QTimer.singleShot(0, self._resize_density_color_bar)
         if watched is self.matrix_plot and event.type() in (
             QtCore.QEvent.Show,
@@ -608,22 +627,11 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         if 0 <= row < size and 0 <= column < size and row != column:
             self.pairActivated.emit(row, column)
 
-    def show_density(self, grid: DensityGrid, first_label: str, second_label: str) -> None:
-        self.scatter_plot.clear()
-        image = interpolated_density(grid)
-        bin_area = float(np.diff(grid.x_edges)[0] * np.diff(grid.y_edges)[0])
-        single_point = np.zeros_like(grid.density)
-        center = tuple(length // 2 for length in single_point.shape)
-        single_point[center] = 1.0 / bin_area
-        reference = DensityGrid(grid.x_edges, grid.y_edges, single_point, count=1)
-        self._density_single_point = float(np.max(interpolated_density(reference)))
-        self.density_image = pg.ImageItem(image, axisOrder="row-major")
+    def _show_density(self, chart):
+        self.density_image = pg.ImageItem(chart.density, axisOrder="row-major")
         self.density_image.setRect(
             QtCore.QRectF(
-                grid.x_edges[0],
-                grid.y_edges[0],
-                grid.x_edges[-1] - grid.x_edges[0],
-                grid.y_edges[-1] - grid.y_edges[0],
+                chart.x[0], chart.y[0], chart.x[-1] - chart.x[0], chart.y[-1] - chart.y[0]
             )
         )
         self._update_density_colours()
@@ -640,40 +648,59 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
             self._density_bar_inserted = True
         self._resize_density_color_bar()
         self.density_color_bar.show()
-        self.scatter_plot.setLabel("bottom", first_label)
-        self.scatter_plot.setLabel("left", second_label)
-        self.scatter_plot.enableAutoRange()
-        self.stack.setCurrentWidget(self.scatter_plot)
 
-    def show_scatter(self, first, second, first_label: str, second_label: str) -> None:
-        first = np.asarray(first, dtype=np.float64).ravel()
-        second = np.asarray(second, dtype=np.float64).ravel()
-        valid = np.isfinite(first) & np.isfinite(second)
-        first = first[valid]
-        second = second[valid]
-        maximum_points = 100_000
-        if first.size > maximum_points:
-            step = int(np.ceil(first.size / maximum_points))
-            first = first[::step]
-            second = second[::step]
-        self.scatter_plot.clear()
-        self.density_image = None
-        self.density_color_bar.hide()
-        self.scatter_plot.plot(
-            first,
-            second,
-            pen=None,
-            symbol="o",
-            symbolSize=3,
-            symbolPen=None,
-            symbolBrush=QtGui.QColor(60, 130, 220, 100),
-        )
-        self.scatter_plot.setLabel("bottom", first_label)
-        self.scatter_plot.setLabel("left", second_label)
+    def show_scatter_result(self, result):
+        """Install the data bounds before the first viewport-sized point layer."""
+        self.clear_scatter()
+        chart = result.chart
+        self.scatter_chart = chart
+        if chart.density is not None:
+            self._show_density(chart)
+        else:
+            xmin, xmax, ymin, ymax = result.bounds
+            # The viewport raster changes bounds on every pan. Fit to the
+            # original coordinates, including when one map is constant.
+            bounds = QtWidgets.QGraphicsRectItem(xmin, ymin, xmax - xmin, ymax - ymin)
+            bounds.setPen(QtGui.QPen(QtCore.Qt.NoPen))
+            self.scatter_plot.addItem(bounds)
+            self.point_image = pg.ImageItem(axisOrder="row-major")
+            self.scatter_plot.addItem(self.point_image, ignoreBounds=True)
+        self.scatter_plot.setLabel("bottom", chart.x_label)
+        self.scatter_plot.setLabel("left", chart.y_label)
         self.scatter_plot.enableAutoRange()
-        self.stack.setCurrentWidget(self.scatter_plot)
+        self.scatter_plot.autoRange()
+
+    def set_trend(self, trend):
+        """Change the overlay independently of data preparation and zoom."""
+        if self._trend_line is not None:
+            self._legend.clear()
+            self._legend.hide()
+            self.scatter_plot.removeItem(self._trend_line)
+            self._trend_line = None
+        if self.scatter_chart is None:
+            return
+        self.scatter_chart = replace(self.scatter_chart, trend=trend)
+        if trend is None:
+            return
+        self._trend_line = pg.PlotDataItem(
+            list(trend.x), list(trend.y), pen=pg.mkPen(TREND_COLOR, width=2)
+        )
+        self.scatter_plot.addItem(self._trend_line, ignoreBounds=True)
+        if self._legend is None:
+            self._legend = pg.LegendItem(
+                brush=pg.mkBrush(255, 255, 255, 230), labelTextColor="black"
+            )
+            self._legend.setParentItem(self.scatter_plot.getViewBox())
+        self._legend.addItem(self._trend_line, trend.label)
+        corner = (1, 0) if trend.upper_right else (1, 1)
+        top = self.fit_button.height() + 12 if hasattr(self, "fit_button") else 8
+        self._legend.anchor(corner, corner, offset=(-8, top if trend.upper_right else -8))
+        self._legend.show()
 
     def clear_scatter(self) -> None:
+        self.scatter_chart = None
+        self.set_trend(None)
+        self.point_image = None
         self.scatter_plot.clear()
         self.density_image = None
         self.density_color_bar.hide()
@@ -684,14 +711,9 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
     def show_matrix(self) -> None:
         self.stack.setCurrentWidget(self.matrix_plot)
 
-    def current_plot_item(self):
-        current = self.stack.currentWidget()
-        return current.getPlotItem()
-
     def reload_appearance(self) -> None:
-        self.scatter_fit_button.reload_icon()
         palette = QtWidgets.QApplication.palette()
-        background = _plot_background(palette)
+        background = plot_background(palette)
         foreground = palette.color(QtGui.QPalette.Text)
         for plot in (self.matrix_plot, self.scatter_plot):
             plot.setBackground(background)
@@ -712,7 +734,7 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
             axis = self.density_color_bar.getAxis(axis_name)
             axis.setPen(foreground)
             axis.setTextPen(foreground)
-        self.density_color_bar.getAxis("left").setLabel("log(1 + density)", color=foreground.name())
+        self.density_color_bar.getAxis("left").setLabel(DENSITY_LABEL, color=foreground.name())
         self._update_density_colours()
 
     def _update_density_colours(self) -> None:
@@ -720,19 +742,10 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
             return
         palette = QtWidgets.QApplication.palette()
         background = _density_background(palette)
-        foreground = QtGui.QColor("white" if background.lightness() < 128 else "black")
-        positions = (0.0, 0.01, 0.25, 0.5, 0.75, 1.0)
-        foreground_fractions = (0.0, 0.03, 0.2, 0.5, 0.8, 1.0)
-        colors = []
-        for fraction in foreground_fractions:
-            colors.append(
-                (
-                    round(background.red() * (1 - fraction) + foreground.red() * fraction),
-                    round(background.green() * (1 - fraction) + foreground.green() * fraction),
-                    round(background.blue() * (1 - fraction) + foreground.blue() * fraction),
-                    255,
-                )
-            )
+        positions = [stop.position for stop in DENSITY_STOPS]
+        colors = [stop.color for stop in DENSITY_STOPS]
+        if background.lightness() < 128:
+            colors = [(255 - r, 255 - g, 255 - b, a) for r, g, b, a in colors]
         color_map = pg.ColorMap(
             positions,
             np.asarray(colors, dtype=np.ubyte),
@@ -741,12 +754,7 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
         display_map = pg.ColorMap(np.linspace(0.0, 1.0, 256), lookup_table)
         self.density_color_bar.setColorMap(display_map)
         self.density_image.setLookupTable(lookup_table)
-        maximum = float(np.nanmax(self.density_image.image))
-        single_point = self._density_single_point
-        # A sparse plot still needs headroom above the one-point reference.
-        maximum = max(maximum, single_point * 2.0)
-        minimum = (single_point - 0.1 * maximum) / 0.9
-        levels = (minimum, maximum)
+        levels = self.scatter_chart.levels
         self.density_image.setLevels(levels)
         self.density_color_bar.setLevels(levels)
         self.density_color_bar.getAxis("left").setTicks(
@@ -767,6 +775,7 @@ class CorrelationPlotWidget(QtWidgets.QWidget):
 class CorrelationMatrixView(QtCore.QObject):
     """Bind one matrix result and its controls to an independent plot."""
 
+    resultChanged = QtCore.Signal()
     pairActivated = QtCore.Signal(int, int)
 
     def __init__(
@@ -775,10 +784,12 @@ class CorrelationMatrixView(QtCore.QObject):
         show_values,
         decimals,
         decimals_label,
+        cell_borders,
         copy_button,
         palette,
         settings: MatrixPlotSettings,
         *,
+        export_button,
         palettes=MATRIX_PALETTES,
         spec_factory=correlation_matrix_spec,
         secondary_control=None,
@@ -793,6 +804,7 @@ class CorrelationMatrixView(QtCore.QObject):
         self._show_values = show_values
         self._decimals = decimals
         self._decimals_label = decimals_label
+        self._cell_borders = cell_borders
         self._palette = palette
         self._settings = settings
         self._secondary_control = secondary_control
@@ -800,11 +812,13 @@ class CorrelationMatrixView(QtCore.QObject):
         self.spec_factory = spec_factory
         for definition in palettes:
             palette.addItem(definition.name, definition.key)
+        cell_borders.toggled.connect(self._borders_changed)
         show_values.toggled.connect(self._value_options_changed)
         decimals.valueChanged.connect(self._value_options_changed)
         palette.currentIndexChanged.connect(self._palette_changed)
         if secondary_control is not None:
             secondary_control.toggled.connect(self._value_options_changed)
+        self.plot.install_controls(export_button, copy_button)
         copy_button.clicked.connect(self.copy_table)
         self.plot.pairActivated.connect(self.pairActivated.emit)
         self.reload_settings()
@@ -814,6 +828,11 @@ class CorrelationMatrixView(QtCore.QObject):
             return
         self.result = result
         self._update_plot_spec()
+        self.resultChanged.emit()
+
+    def _borders_changed(self, enabled):
+        self._settings.cell_borders = enabled
+        self.plot.set_cell_borders(enabled)
 
     def _value_options_changed(self) -> None:
         enabled = self._show_values.isChecked()
@@ -837,9 +856,12 @@ class CorrelationMatrixView(QtCore.QObject):
         """Reload project-owned choices into the controls and plot."""
         with (
             QtCore.QSignalBlocker(self._show_values),
+            QtCore.QSignalBlocker(self._cell_borders),
             QtCore.QSignalBlocker(self._decimals),
             QtCore.QSignalBlocker(self._palette),
         ):
+            self._cell_borders.setChecked(self._settings.cell_borders)
+            self.plot.set_cell_borders(self._settings.cell_borders)
             self._show_values.setChecked(self._settings.show_values)
             self._decimals.setValue(self._settings.decimals)
             palette_index = self._palette.findData(self._settings.palette)
@@ -886,8 +908,16 @@ class CorrelationMatrixView(QtCore.QObject):
         if self.result is None:
             return
         corner = ""
-        if getattr(self.result, "percentile", False):
+        if isinstance(self.result, CorrelationMatrix) and (
+            self.result.cluster_masks
+            or self.result.method in (CorrelationMethod.SPLIT, CorrelationMethod.MANDERS)
+            or self.result.region is not CorrelationRegion.FULL_MAP
+        ):
+            corner = self.result.label
+        elif getattr(self.result, "percentile", False):
             corner = "Null-model percentile (%)"
+        elif getattr(self.result, "coincidence_radius_px", None) is not None:
+            corner = self.result.coincidence_label
         elif getattr(self.result, "normalized", False):
             corner = NORMALIZED_DISTANCE_LABEL
         elif hasattr(self.result, "units"):

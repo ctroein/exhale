@@ -206,6 +206,13 @@ class ElementListWidget(ExhaleListWidget):
         self.viewport().update()
 
 
+class _SampleNameDelegate(QtWidgets.QStyledItemDelegate):
+    """Only the image name is editable in the Images list."""
+
+    def createEditor(self, parent, option, index):
+        return None
+
+
 class ImageListWidget(ExhaleListWidget):
     "List of images with editable names and an integer as data"
 
@@ -219,10 +226,15 @@ class ImageListWidget(ExhaleListWidget):
         self.setDragEnabled(True)
         self.setAcceptDrops(True)
         self.setDropIndicatorShown(True)
+        self.setHeaderLabels(["Image", "Sample"])
+        self.header().setStretchLastSection(False)
+        self.header().setSectionResizeMode(QtWidgets.QHeaderView.ResizeMode.Stretch)
+        self.setColumnHidden(1, True)
+        self.setItemDelegateForColumn(1, _SampleNameDelegate(self))
 
-    def addImage(self, num: int, imageSettings: ImageSettings):
+    def addImage(self, num: int, imageSettings: ImageSettings, sample_name=""):
         "Add image to this list by id and settings object"
-        item = QtWidgets.QTreeWidgetItem([imageSettings.name])
+        item = QtWidgets.QTreeWidgetItem([imageSettings.name, sample_name])
         item.setIcon(0, icons.icon(icons.IconName.IMAGE))
         item.setData(0, ImageListWidget.IMG_NUM_ROLE, num)
         item.setFlags(

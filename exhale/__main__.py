@@ -210,12 +210,13 @@ def _run_application():
         package_dir = os.path.dirname(__file__)
         ui_files = {
             "main_window": package_dir,
+            "scale_bar_controls": os.path.join(package_dir, "imaging"),
             "image_settings_dialog": os.path.join(package_dir, "imaging"),
-            "analysis_settings_dialog": os.path.join(package_dir, "analysis"),
-            "abundance_clustering_options_dialog": os.path.join(package_dir, "analysis"),
             "segmentation_options_dialog": os.path.join(package_dir, "analysis"),
             "segmentation_batch_dialog": os.path.join(package_dir, "analysis"),
-            "clustering_batch_dialog": os.path.join(package_dir, "analysis"),
+            "cellpose3_training_dialog": os.path.join(package_dir, "analysis"),
+            "cluster_morphology_dialog": os.path.join(package_dir, "analysis"),
+            "cohort_dialog": os.path.join(package_dir, "analysis"),
             "matrix_export_dialog": os.path.join(package_dir, "analysis"),
             "settings_dialog": package_dir,
         }

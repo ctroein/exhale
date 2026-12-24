@@ -26,7 +26,7 @@ window.analysisChNuclei = SimpleNamespace(currentData=lambda: 'P')
 window.settings = QtCore.QSettings(QtCore.QSettings.IniFormat,
                                   QtCore.QSettings.UserScope, 'test', 'lifecycle')
 window.analysisProcessingTabs = Mock()
-window.analysisPostprocessingPage = object()
+window.analysisReviewPage = object()
 workers, threads, deleted, errors, messages = [], [], [], [], []
 sys.excepthook = lambda *error: errors.append(error)
 

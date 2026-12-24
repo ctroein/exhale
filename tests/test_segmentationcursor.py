@@ -36,14 +36,17 @@ def test_native_cursor_lifecycle_and_stationary_modifiers():
     code = r"""
 import numpy as np
 from qtpy import QtCore, QtTest, QtWidgets
+from exhale.rendering import configure_pyopengl_platform
+
+app = QtWidgets.QApplication([])
+configure_pyopengl_platform(app)
+
 from exhale.analysis.segmentation_viewer import SegmentationViewer
 from exhale.data.projectdata import SegmentationResult
 from exhale.data.segmentation import SegmentationOutput, SegmentationParameters
 from exhale.data.segmentationediting import SegmentationEditSession
 from exhale.data.segmentationhistory import SegmentationCandidate
 from exhale.data.source_refs import ElementRef
-
-app = QtWidgets.QApplication([])
 host = QtWidgets.QWidget()
 layout = QtWidgets.QVBoxLayout(host)
 helper = SegmentationViewer()
@@ -147,8 +150,10 @@ host.close()
             **os.environ,
             "DISPLAY": f":{display}",
             "QT_QPA_PLATFORM": "xcb",
+            "QT_XCB_GL_INTEGRATION": "xcb_glx",
             "QT_SCALE_FACTOR": "1",
         }
+        env.pop("PYOPENGL_PLATFORM", None)
         subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=35)
     finally:
         server.terminate()

@@ -9,8 +9,8 @@ import pytest
 
 
 @pytest.mark.skipif(shutil.which("Xvfb") is None, reason="Requires an isolated X11/OpenGL display")
-@pytest.mark.parametrize("scale", ["1", "2"])
-def test_initial_fit_tracks_real_canvas_then_preserves_navigation(scale):
+@pytest.mark.parametrize("scale", ["1", "1.5", "2"])
+def test_initial_fit_navigation_and_viewport_rendering(scale):
     code = r"""
 import numpy as np
 from qtpy import QtCore, QtTest, QtWidgets
@@ -70,6 +70,43 @@ for viewer_type in (NapariHelper, SegmentationViewer):
     settle()
     expected = min(native.width() / 200, native.height() / 100)
     np.testing.assert_allclose(camera.zoom, expected)
+    if viewer_type is NapariHelper:
+        # Probe publication rendering on the live canvas, including fractional
+        # display scaling. Use a known, pixel-aligned, off-centre crop.
+        QtTest.QTest.keyClick(native, QtCore.Qt.Key_Left)
+        helper.viewer.layers.clear()
+        pixels = np.random.default_rng(42).integers(256, size=(1200, 1600), dtype=np.uint8)
+        labels = np.zeros_like(pixels)
+        labels[501:591, 654:747] = 1
+        helper.viewer.add_image(pixels, contrast_limits=(0, 255), interpolation2d="nearest")
+        helper.viewer.add_labels(labels, opacity=0.6)
+        layout.setContentsMargins(0, 0, 0, 0)
+        host.resize(320, 240)
+        settle()
+        viewer = helper.qtwidget
+        camera.center = (549.5, 699.5)
+        camera.zoom = 0.25
+        settle()
+        before = viewer.screenshot(flash=False)
+        center = camera.center
+        from exhale.analysis.napari_export import visible_pixels, render_pixels
+        h, w = np.array(viewer.canvas.size) * 4
+        crop = render_pixels(helper, visible_pixels(helper))[..., :3]
+        region = np.s_[550-h//2:550+h//2, 700-w//2:700+w//2]
+        changed = np.any(crop != pixels[region][..., None], axis=-1)
+        np.testing.assert_array_equal(changed, labels[region] != 0)
+        np.testing.assert_array_equal(viewer.screenshot(flash=False), before)
+        assert camera.center == center and camera.zoom == 0.25
+
+        camera.center = (100, 150)
+        camera.zoom = 1.0
+        settle()
+        clipped = visible_pixels(helper)
+        assert clipped.getRect() == (0, 0, 311, 221), clipped
+        crop = render_pixels(helper, clipped)
+        np.testing.assert_array_equal(crop[..., 0], pixels[:221, :311])
+        assert camera.center[-2:] == (100, 150) and camera.zoom == 1.0
+
     helper.qtwidget.close()
     host.close()
 """

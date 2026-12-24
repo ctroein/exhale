@@ -65,6 +65,14 @@ def _controller():
     controller._null_cache = {}
     controller.distance_matrix = SimpleNamespace(set_result=Mock(), plot=QtWidgets.QWidget())
     controller._distance_placeholder = QtWidgets.QLabel()
+    controller._element_worker = None
+    controller._block_worker = None
+    controller._reset_scatter = Mock()
+    controller._scatter_pool = Mock()
+    # Shutdown also handles the idle Sample similarities view.
+    controller._similarity_worker = None
+    controller._similarity_placeholder = QtWidgets.QLabel(parent=window)
+    controller.similarity_matrix = SimpleNamespace(plot=QtWidgets.QWidget(parent=window))
     return controller, window, settings
 
 
@@ -141,6 +149,19 @@ def test_worker_cache_filter_resolution_and_secondary_values(monkeypatch):
         controller.distance_matrix.result = replace(matrix, simulations=10000)
         assert controller._distance_spec(matrix.values, matrix.labels).decimals == 2
         assert not window.clusterDistanceSecondary.isEnabled()
+        assert len(calls) == 1
+
+        settings.distance_percentile = False
+        settings.distance_coincidence = True
+        settings.coincidence_radius_px = 1.0
+        controller.calculate_distances(show_errors=False)
+        matrix = controller.distance_matrix.set_result.call_args.args[0]
+        np.testing.assert_allclose(matrix.values, [[np.nan, 100.0], [75.0, np.nan]])
+        controller.distance_matrix.result = matrix
+        spec = controller._distance_spec(matrix.values, matrix.labels)
+        assert spec.levels == (0.0, 100.0)
+        assert spec.color_bar_label == matrix.coincidence_label
+        assert not spec.show_secondary
         assert len(calls) == 1
     finally:
         controller.shutdown()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import traceback
 
 from ..data.projectdata import DuplicateChannelError
+from ..data.region_annotations import import_annotation
 from ..data.source_refs import open_source
 from ..overridecursor import OverrideCursor
 
@@ -21,6 +22,30 @@ class SourceManager:
         if filenames:
             with OverrideCursor():
                 self.open_files(filenames)
+
+    def import_region_annotation(self, sample_id):
+        """Attach a project-owned TIFF label map to an existing sample."""
+        window = self.window
+        filename = window.askFileName(
+            "Import region annotation", filter="TIFF files (*.tif *.tiff)", settingname="OpenDir"
+        )
+        if not filename or not window.project_manager.require_project_directory(
+            "Region annotations are stored in the project directory."
+        ):
+            return None
+        sample = window.project_data.samples.get(sample_id)
+        if sample is None:
+            return None
+        try:
+            with OverrideCursor():
+                annotation = import_annotation(filename, sample.shape, window.project_dir)
+        except (OSError, RuntimeError, ValueError) as error:
+            window.show_error("Could not import region annotation", str(error))
+            return None
+        sample.region_annotations[annotation.annotation_id] = annotation
+        window.project_state_manager.project_changed()
+        window.regionAnnotationsChanged.emit()
+        return annotation
 
     def select_file_names(self, title):
         """Return source filenames selected in the shared file dialog."""
@@ -118,33 +143,23 @@ class SourceManager:
             if hasattr(window, "project_state_manager"):
                 window.project_state_manager.project_changed()
 
-    def remove_project_asset(self, asset_id) -> None:
-        """Remove one asset and discard its dependent image references."""
+    def remove_project_items(self, sample_ids, asset_ids) -> None:
+        """Remove whole samples and individual files in other samples, then refresh once."""
         window = self.window
-        asset = window.project_data.assets[asset_id]
-        sample_id = asset.sample_id
-        refs = {
-            channel.ref
-            for channel in window.project_data.samples[sample_id].channels.values()
-            if channel.ref is not None and channel.ref.source_id == asset_id
-        }
-        window.project_data.remove_asset(asset_id)
-        window.element_controller.discard_settings_failures(refs)
-        window.image_controller.remove_asset_references(asset_id, refs)
-        self._after_project_data_removed(sample_id)
-
-    def remove_project_sample(self, sample_id) -> None:
-        """Remove one sample and all image state which refers to it."""
-        window = self.window
-        refs = {
-            channel.ref
-            for channel in window.project_data.samples[sample_id].channels.values()
-            if channel.ref is not None
-        }
-        window.project_data.remove_sample(sample_id)
-        window.element_controller.discard_settings_failures(refs)
-        window.image_controller.remove_sample_images(sample_id)
-        self._after_project_data_removed(None)
+        project = window.project_data
+        selected = None
+        for sample_id in sample_ids:
+            removed = project.remove_sample(sample_id)
+            refs = {channel.ref for channel in removed if channel.ref is not None}
+            window.element_controller.discard_settings_failures(refs)
+            window.image_controller.remove_sample_images(sample_id)
+        for asset_id in asset_ids:
+            selected = project.assets[asset_id].sample_id
+            removed = project.remove_asset(asset_id)
+            refs = {channel.ref for channel in removed if channel.ref is not None}
+            window.element_controller.discard_settings_failures(refs)
+            window.image_controller.remove_asset_references(asset_id, refs)
+        self._after_project_data_removed(selected)
 
     def replace_project_asset_path(self, asset_id, filename) -> bool:
         """Relocate one asset while retaining its project identity."""

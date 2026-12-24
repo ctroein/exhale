@@ -218,10 +218,9 @@ consumer's chosen input to determine whether output is outdated; do not infer th
 input from whichever mask is currently displayed. Resolve the recorded revision
 without substituting another mask, and never silently recompute stored output.
 The current element clustering does not consume segmentation.
-Clustering results belong to a sample/method pair. Editable clustering settings
-belong to the project; per-element manual cutoffs are keyed by sample ID and
-element key and shared by the two abundance methods. Batch captures each sample’s
-configuration independently and never restores editable options from results.
+Clustering results belong to a sample/method pair. Options are project-wide
+for each method, including the minimum cluster size. A batch captures the
+method options for its runs.
 Run/view method selection is separate from the project-wide downstream method.
 Run and Batch capture all
 effective enabled sample elements; display selection does not select inputs.
@@ -432,6 +431,19 @@ artifacts. It is the final step when intentionally creating a release.
 
 
 ## Trained-model distribution
+
+The Cellpose 3 training command reads the reviewed masks from a saved project
+and writes `model.pt` and `training.json` in a new directory.
+
+```bash
+python -m exhale.analysis.cellpose3_training /path/to/project.xhp /path/to/training-run
+```
+
+It uses the verified distributed Cellpose 3 weights by default. Pass
+`--base-checkpoint /path/to/weights.pt` to use an existing local checkpoint.
+Training runs on CPU. `--epochs 1` runs a short compatibility check. When
+there are at least two reviewed samples, the default reserves at least one
+whole sample for validation. Use `--validation-count` to choose the count.
 
 All segmentation weights are GitHub release assets, independently versioned
 from Exhale releases. Software version lookup matches only `v[0-9]*` tags, so

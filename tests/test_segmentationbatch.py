@@ -359,7 +359,7 @@ def test_incremental_mask_updates_keep_uncommitted_name_when_history_prunes(proj
         _mask_name=AnalysisController._mask_name,
         current_candidate=lambda: history.active,
         refresh_mask_markers=refresh_icons,
-        _refresh_comparison_choices=Mock(),
+        _update_layer_menu_button=Mock(),
         _update_review_control=Mock(),
         worker=None,
         batch=SimpleNamespace(active=False),

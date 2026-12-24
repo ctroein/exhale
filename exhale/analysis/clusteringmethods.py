@@ -1,115 +1,178 @@
-"""Clustering registry with method-owned execution and options adapters."""
+"""Automatic element clustering and parallel execution within one sample."""
 
-from collections.abc import Callable
+import os
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from functools import partial
 
-from ..data.clustering import DEFAULT_CLUSTERING_METHOD
-from ..data.projectdata import ClusteringParameters
+import numpy as np
+import pandas as pd
+from scipy.ndimage import gaussian_filter, label, median_filter
+from skimage.filters import apply_hysteresis_threshold, threshold_otsu, threshold_triangle
+from skimage.measure import regionprops_table
 
+from ..data.clustering import (
+    CLUSTERING_METHOD_NAMES,
+    CLUSTERING_OPTION_DEFAULTS,
+    DEFAULT_MINIMUM_CLUSTER_SIZE,
+    OTSU_METHOD,
+    TEXTURE_HYSTERESIS_METHOD,
+)
+from ..xrf_refcopy.xrf_element_channel import ElementChannel
+from ..xrf_refcopy.xrf_sample_class import XRFSample
 
-def _intensity_partition(arrays, job, parameters, callback, *, progress=None):
-    """Partition raw intensities and extract connected element regions."""
-    from ..xrf_refcopy.xrf_element_channel import ElementChannel
-    from ..xrf_refcopy.xrf_sample_class import XRFSample
-
-    sample = XRFSample(job.sample_name)
-    for index, (key, name, array) in enumerate(zip(job.keys, job.names, arrays, strict=True)):
-        if progress is not None:
-            progress(index, len(arrays), name)
-        channel = ElementChannel(name, array)
-        try:
-            channel.process(min_k=parameters.min_k, max_k=parameters.max_k, callback=callback)
-        except ValueError as error:
-            raise ValueError(f"{name} ({key}): {error}") from error
-        if progress is not None:
-            progress(index + 1, len(arrays), name)
-        sample.elements[key] = channel
-    return sample
+# Each texture task holds several full-size float arrays in addition to the map.
+MAX_CLUSTERING_THREADS = 4
 
 
-def _options(parent):
-    from ..tooltips import ANALYSIS_SETTINGS_DIALOG, apply_tooltips
-    from .analysis_settings_dialog import AnalysisSettingsDialog
+def _texture_foreground(image, valid, check_cancel, options):
+    """Apply Tom's intensity hysteresis and relative-contrast texture intersection."""
+    intensity = np.maximum(np.where(valid, image, 0), 0).astype(np.float64, copy=False)
+    low_pct = options["low_percentile"]
+    high_pct = options["high_percentile"]
+    texture_pct = options["texture_percentile"]
+    low, high = np.percentile(intensity[valid], (low_pct, high_pct))
+    if high <= low:
+        return np.zeros(image.shape, dtype=bool), np.array([low, high])
 
-    dialog = AnalysisSettingsDialog(parent)
-    apply_tooltips(dialog, ANALYSIS_SETTINGS_DIALOG)
-    dialog.adjustSize()
-    return dialog
+    existing = apply_hysteresis_threshold(intensity, low, high)
+    smoothed = gaussian_filter(intensity, sigma=options["texture_sigma"])
+    contrast = np.abs(smoothed - median_filter(smoothed, size=5))
+    check_cancel()
+    levels = np.unique(intensity[intensity > 0])
+    floor = np.diff(levels).min() if levels.size > 1 else 0.01
+    local_level = np.maximum(median_filter(intensity, size=20), 2 * floor)
+    check_cancel()
+    texture = contrast / local_level
+    seed = np.percentile(texture[valid], texture_pct)
+    return existing & (texture > seed) & valid, np.array([low, high, seed])
 
 
-def _parameters(dialog):
-    minimum, maximum = dialog.clusterMinK.value(), dialog.clusterMaxK.value()
-    if minimum > maximum:
-        raise ValueError("Minimum class count exceeds the maximum.")
-    return ClusteringParameters(minimum, maximum)
+def cluster_channel(method_id, name, image, minimum, check_cancel, *, options=None):
+    """Find foreground on a single map and measure its retained regions."""
+    if image.ndim != 2 or not image.size:
+        raise ValueError("Clustering requires a nonempty two-dimensional map.")
+    if type(minimum) is not int or minimum < 1:
+        raise ValueError("Minimum cluster size must be a positive integer.")
+    options = CLUSTERING_OPTION_DEFAULTS[method_id] | (options or {})
+    valid = np.isfinite(image)
+    pixels = image[valid]
+    if not pixels.size or pixels.min() == pixels.max():
+        foreground = np.zeros(image.shape, dtype=bool)
+        thresholds = np.array([], dtype=float)
+    elif method_id == TEXTURE_HYSTERESIS_METHOD:
+        if options["low_percentile"] >= options["high_percentile"]:
+            raise ValueError("Low intensity percentile must be below high intensity percentile.")
+        foreground, thresholds = _texture_foreground(image, valid, check_cancel, options)
+        # Tom's seed filter uses 4-connectivity, followed by 8-connected labelling.
+        seed_labels, _ = label(foreground)
+        foreground &= np.bincount(seed_labels.ravel())[seed_labels] >= minimum
+    else:
+        threshold = threshold_otsu if method_id == OTSU_METHOD else threshold_triangle
+        cutoff = threshold(pixels.astype(np.float64, copy=False), nbins=options["histogram_bins"])
+        foreground = valid & (image > cutoff)
+        thresholds = np.array([cutoff])
+    check_cancel()
 
+    labels, _ = label(foreground, structure=np.ones((3, 3), dtype=bool))
+    sizes = np.bincount(labels.ravel())
+    too_small = sizes < minimum
+    too_small[0] = False
+    labels[too_small[labels]] = 0
 
-def _restore(dialog, parameters):
-    dialog.clusterMinK.setValue(parameters.min_k)
-    dialog.clusterMaxK.setValue(parameters.max_k)
-
-
-def _abundance(method_id, arrays, job, parameters, callback, *, progress=None, previous=None):
-    from .clustering_abundance import compute
-
-    return compute(
-        arrays, job, parameters, callback, method_id=method_id, progress=progress, previous=previous
+    channel = ElementChannel(name, image)
+    channel.intensity_thresholds = thresholds
+    channel.cluster_labels = labels
+    channel.cluster_df = pd.DataFrame(
+        regionprops_table(labels, image, properties=("label", "area", "mean_intensity", "centroid"))
     )
-
-
-def _abundance_options(method_id, parent):
-    from .abundance_clustering_options_dialog import AbundanceClusteringOptionsDialog
-
-    return AbundanceClusteringOptionsDialog(parent, method_id=method_id)
+    channel._processed = True
+    return channel
 
 
 @dataclass(frozen=True)
 class ClusteringMethod:
-    """Supply execution and options without coupling the queue or viewer to an algorithm.
-
-    Compute accepts an optional progress(completed, total, element_name) callback.
-    """
+    """Identify a runnable algorithm and assemble its parallel output in input order."""
 
     method_id: str
     name: str
-    compute: Callable
-    create_options: Callable
-    parameters: Callable
-    restore_options: Callable
-    configure_options: Callable | None = None
+
+    def compute(
+        self,
+        arrays,
+        job,
+        parameters,
+        callback,
+        *,
+        progress=None,
+        check_cancel=None,
+        max_workers=None,
+    ):
+        """Run independent map tasks and publish progress from the calling thread."""
+        minimum = parameters.method_options.get("min_cluster_size", DEFAULT_MINIMUM_CLUSTER_SIZE)
+        total = len(arrays)
+        if check_cancel is None:
+
+            def check_cancel():
+                pass
+
+        def compute_element(key, name, array):
+            check_cancel()
+            try:
+                return cluster_channel(
+                    self.method_id,
+                    name,
+                    array,
+                    minimum,
+                    check_cancel,
+                    options=parameters.method_options,
+                )
+            except ValueError as error:
+                raise ValueError(f"{name} ({key}): {error}") from error
+
+        def report(done, name):
+            if progress is None:
+                callback(f"Clustered {name}")
+            else:
+                progress(done, total, name)
+
+        inputs = list(zip(job.keys, job.names, arrays, strict=True))
+        channels = {}
+        workers = min(total, max_workers or MAX_CLUSTERING_THREADS, os.cpu_count() or 1)
+        if workers <= 1:
+            for done, (key, name, array) in enumerate(inputs, 1):
+                channels[key] = compute_element(key, name, array)
+                report(done, name)
+        else:
+            pool = ThreadPoolExecutor(max_workers=workers)
+            try:
+                pending = {
+                    pool.submit(compute_element, key, name, array): (key, name)
+                    for key, name, array in inputs
+                }
+                while pending:
+                    check_cancel()
+                    finished, _ = wait(pending, timeout=0.1, return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        key, name = pending.pop(future)
+                        channels[key] = future.result()
+                        report(len(channels), name)
+            finally:
+                pool.shutdown(wait=True, cancel_futures=True)
+
+        sample = XRFSample(job.sample_name)
+        sample.elements = {key: channels[key] for key, _, _ in inputs}
+        return sample
 
 
-CLUSTERING_METHODS = (
-    ClusteringMethod(
-        DEFAULT_CLUSTERING_METHOD,
-        "Intensity partition",
-        _intensity_partition,
-        _options,
-        _parameters,
-        _restore,
-    ),
-    *(
-        ClusteringMethod(
-            method_id,
-            name,
-            partial(_abundance, method_id),
-            partial(_abundance_options, method_id),
-            lambda dialog: dialog.parameters(),
-            lambda dialog, parameters: dialog.set_parameters(parameters),
-            lambda dialog, project, sample: dialog.set_context(project, sample),
-        )
-        for method_id, name in (
-            ("cutoff-proximity", "Cutoff + proximity"),
-            ("tomato", "ToMATo"),
-        )
-    ),
+CLUSTERING_METHODS = tuple(
+    ClusteringMethod(method_id, name) for method_id, name in CLUSTERING_METHOD_NAMES.items()
 )
+RUNNABLE_METHODS = {method.method_id: method for method in CLUSTERING_METHODS}
 
 
 def clustering_method(method_id):
-    """Resolve a stable identifier without importing segmentation runtimes."""
-    for method in CLUSTERING_METHODS:
-        if method.method_id == method_id:
-            return method
-    raise ValueError(f"Unknown clustering method: {method_id!r}")
+    """Resolve the ID of an algorithm available for a new run."""
+    try:
+        return RUNNABLE_METHODS[method_id]
+    except KeyError:
+        raise ValueError(f"Clustering method is unavailable for new runs: {method_id!r}") from None

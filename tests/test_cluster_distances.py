@@ -52,6 +52,22 @@ def test_cluster_distances_leave_empty_pairs_unavailable():
     assert np.isnan(result.values).all()
 
 
+def test_centroid_coincidence_is_directed_and_includes_the_radius_boundary():
+    result = cluster_distance_matrix(
+        (_channel((0, 0), (10, 0)), _channel((0, 1)), _channel()),
+        ("A", "B", "Empty"),
+        ("a", "b", "empty"),
+        resolution=5.0,
+        units="µm",
+        coincidence_radius_px=1.0,
+    )
+    np.testing.assert_allclose(
+        result.values,
+        ((np.nan, 50.0, np.nan), (100.0, np.nan, np.nan), (np.nan, np.nan, np.nan)),
+    )
+    assert np.isnan(result.standard_deviations).all()
+
+
 def test_distance_matrix_spec_uses_finite_data_range_and_units():
     values = np.asarray(((np.nan, 3.0), (5.0, np.nan)))
     deviations = np.asarray(((np.nan, 1.0), (2.0, np.nan)))

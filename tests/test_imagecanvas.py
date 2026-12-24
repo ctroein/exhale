@@ -9,7 +9,11 @@ import unittest
 import numpy as np
 from qtpy import QtCore, QtGui, QtTest, QtWidgets
 
+from exhale.data.elementsettings import ElementSettings
+from exhale.data.imagesettings import ImageSettings, Layouts, Scalebars
+from exhale.data.source_refs import ElementRef
 from exhale.imaging.imagecanvas import ImageCanvas
+from exhale.imaging.imagecomposer import ImageComposer
 
 
 class ImageCanvasTests(unittest.TestCase):
@@ -38,6 +42,28 @@ class ImageCanvasTests(unittest.TestCase):
         return (
             pixmap.toImage().pixelColor(round(point.x() * ratio), round(point.y() * ratio)).getRgb()
         )
+
+    def test_scale_bar_tracks_visible_width_and_calibration(self):
+        settings = ImageSettings("")
+        settings.resolution = (1, "µm")
+        self.canvas.set_image(np.zeros((200, 500)), scale_settings=settings)
+        self.app.processEvents()
+        overlay = self.canvas.scale_overlay
+        line, label = overlay.primitives()
+        self.assertEqual(label.text, "100 µm")
+        self.assertAlmostEqual(line.xy[1][0] - line.xy[0][0], 72, delta=1)
+        self.canvas._zoom(0.5)
+        self.app.processEvents()
+        self.assertEqual(overlay.primitives()[-1].text, "50 µm")
+        settings.resolution = (200, "nm")
+        self.assertEqual(overlay.primitives()[-1].text, "10 µm")
+        settings.scalebar = Scalebars.NONE
+        self.assertEqual(overlay.primitives(), ())
+        settings.scalebar = Scalebars.UR
+        settings.resolution = (None, "nm")
+        self.assertEqual(overlay.primitives(), ())
+        self.canvas.clear_image()
+        self.assertTrue(self.canvas.scale_button.isHidden())
 
     def test_grayscale_levels_are_fixed_and_image_is_not_flipped(self):
         data = np.array([[0.2, 0.4, 0.6], [0.8, 1, 0]], dtype=np.float32)
@@ -171,13 +197,9 @@ class ImageCanvasTests(unittest.TestCase):
         QtTest.QTest.mouseClick(self.canvas.fit_button, QtCore.Qt.MouseButton.LeftButton)
         self.assertTrue(self.canvas.view_box.viewRect().contains(QtCore.QRectF(0, 0, 40, 20)))
 
-    def test_left_drag_pans(self):
-        self.canvas.set_image(np.zeros((100, 200)))
-        self.canvas.view_box.setRange(xRange=(50, 150), yRange=(25, 75), padding=0)
-        self.app.processEvents()
+    def drag_view(self):
         viewport = self.canvas.viewport()
         start = viewport.rect().center()
-        before = np.asarray(self.canvas.view_box.viewRange())
         QtTest.QTest.mousePress(viewport, QtCore.Qt.MouseButton.LeftButton, pos=start)
         end = start + QtCore.QPoint(30, 15)
         move = QtGui.QMouseEvent(
@@ -190,16 +212,10 @@ class ImageCanvasTests(unittest.TestCase):
         QtWidgets.QApplication.sendEvent(viewport, move)
         QtTest.QTest.mouseRelease(viewport, QtCore.Qt.MouseButton.LeftButton, pos=end)
         self.app.processEvents()
-        after = np.asarray(self.canvas.view_box.viewRange())
-        self.assertFalse(np.allclose(after, before))
 
-    def test_wheel_zooms_around_pointer(self):
-        self.canvas.set_image(np.zeros((100, 200)))
-        self.canvas.view_box.setRange(xRange=(0, 200), yRange=(0, 100), padding=0)
-        self.app.processEvents()
+    def wheel_zoom(self):
         viewport = self.canvas.viewport()
         pos = QtCore.QPointF(viewport.rect().center())
-        before = np.asarray(self.canvas.view_box.viewRange())
         event = QtGui.QWheelEvent(
             pos,
             QtCore.QPointF(self.canvas.mapToGlobal(pos.toPoint())),
@@ -212,6 +228,46 @@ class ImageCanvasTests(unittest.TestCase):
         )
         QtWidgets.QApplication.sendEvent(viewport, event)
         self.app.processEvents()
+
+    def test_composition_gestures_change_only_source_frame(self):
+        image = ImageSettings("Figure")
+        image.layout = Layouts.MERGED
+        image.elements[0] = ElementSettings(ElementRef("source", "Fe"), data=np.ones((200, 400)))
+        composer = ImageComposer()
+
+        def redraw(frame):
+            image.frame = frame
+            self.canvas.set_composition(composer.describe(image, additive=True, qt_text=True))
+
+        self.canvas.view_box.frameChanged.connect(redraw)
+        redraw(None)
+        self.app.processEvents()
+        before = self.canvas.view_box.viewRect()
+        self.wheel_zoom()
+        self.assertEqual(image.frame[2:], (320, 160))
+        x, y = image.frame[:2]
+        self.drag_view()
+        self.assertLess(image.frame[0], x)
+        self.assertLess(image.frame[1], y)
+        self.assertEqual(self.canvas.view_box.viewRect(), before)
+        self.canvas.fit_button.click()
+        self.assertIsNone(image.frame)
+
+    def test_left_drag_pans(self):
+        self.canvas.set_image(np.zeros((100, 200)))
+        self.canvas.view_box.setRange(xRange=(50, 150), yRange=(25, 75), padding=0)
+        self.app.processEvents()
+        before = np.asarray(self.canvas.view_box.viewRange())
+        self.drag_view()
+        after = np.asarray(self.canvas.view_box.viewRange())
+        self.assertFalse(np.allclose(after, before))
+
+    def test_wheel_zooms_around_pointer(self):
+        self.canvas.set_image(np.zeros((100, 200)))
+        self.canvas.view_box.setRange(xRange=(0, 200), yRange=(0, 100), padding=0)
+        self.app.processEvents()
+        before = np.asarray(self.canvas.view_box.viewRange())
+        self.wheel_zoom()
         after = np.asarray(self.canvas.view_box.viewRange())
         self.assertLess(np.diff(after[0])[0], np.diff(before[0])[0])
         self.assertLess(np.diff(after[1])[0], np.diff(before[1])[0])

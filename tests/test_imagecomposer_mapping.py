@@ -183,7 +183,7 @@ class ComposedImageMappingTests(unittest.TestCase):
             self.assertEqual(description.element_at(x + width - 1, y + height - 1), slot)
         self.assertIsNone(description.element_at(description.mapping.x, description.mapping.y))
 
-    def test_merged_only_annotations_compensate_for_fitted_scale(self):
+    def test_annotations_are_proportional_to_figure_width(self):
         image = self.make_image(Layouts.MERGED)
         image.scalebar = Scalebars.LL
         image.resolution = (1.0, "nm")
@@ -202,8 +202,36 @@ class ComposedImageMappingTests(unittest.TestCase):
             for primitive in strip_description.primitives
             if isinstance(primitive, TextPrimitive) and "nm" in primitive.text
         )
-        expected_scale = (5 + 3 + image.borderWidth) / 5
+        expected_scale = strip_description.size[0] / merged_description.size[0]
         self.assertAlmostEqual(strip_text.font_size / merged_text.font_size, expected_scale)
+
+    def test_frame_aligns_native_panels_and_merged_source_coordinates(self):
+        image = self.make_image(Layouts.IL)
+        image.frame = (2, 1, 4, 2)
+        image.panelLabels = image.elementLabels = True
+        image.scalebar = Scalebars.LL
+        composer = ImageComposer()
+        for additive in (True, False):
+            description = composer.describe(image, additive=additive)
+            panels = [
+                p
+                for p in description.primitives
+                if isinstance(p, (RasterPrimitive, ColoredRasterPrimitive))
+            ]
+            self.assertTrue(all(p.array.shape[:2] == (2, 4) for p in panels))
+            np.testing.assert_array_equal(
+                panels[0].array, image.elements[0].transformedData()[1:3, 2:6]
+            )
+            m = description.mapping
+            self.assertEqual(m.map(m.x, m.y), (2, 1))
+            self.assertEqual(m.map(m.x + m.width - 1, m.y + m.height - 1), (5, 2))
+            sizes = {p.font_size for p in description.primitives if isinstance(p, TextPrimitive)}
+            self.assertEqual(sizes, {image.font_ratio * description.size[0]})
+        image.channel_panels = True
+        colored = composer.describe(image)
+        red = next(p for p in colored.primitives if isinstance(p, RasterPrimitive))
+        self.assertEqual(red.array.shape, (2, 4, 3))
+        self.assertFalse(red.array[:, :, 1:].any())
 
     def test_additive_description_uses_native_scalar_layers(self):
         image = self.make_image(Layouts.IL)

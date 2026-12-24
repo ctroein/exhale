@@ -95,3 +95,18 @@ def test_unavailable_method_falls_back_without_overwriting_project_selection(app
     AnalysisController.restore_project_method(control)
     assert selector.currentData() == "stardist"
     assert project.segmentation_method == "monai"
+
+
+def test_project_cellpose3_checkpoint_survives_reopen_and_uses_project_directory(tmp_path):
+    from exhale.model_settings import selected_checkpoint
+
+    project = ProjectData()
+    project.cellpose3_checkpoint = "models/Cellpose sample/model.pt"
+    restored = ProjectData()
+    assert not load_project_state(restored, export_project_state(project), open_files=False)
+    assert selected_checkpoint(restored, tmp_path, "cellpose3") == (
+        tmp_path / "models" / "Cellpose sample" / "model.pt"
+    )
+    assert selected_checkpoint(restored, tmp_path, "cellpose") is None
+    restored.clear()
+    assert selected_checkpoint(restored, tmp_path, "cellpose3") is None

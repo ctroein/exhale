@@ -89,8 +89,11 @@ def test_segmentation_registry_and_workers_do_not_eagerly_load_backends():
 import sys
 from exhale.analysis.segmentationmethods import SEGMENTATION_METHODS
 from exhale.analysis.analysisworker import AnalysisWorker
-assert {method.method_id for method in SEGMENTATION_METHODS} == {"stardist", "cellpose", "monai", "smp"}
+assert {method.method_id for method in SEGMENTATION_METHODS} == {
+    "stardist", "cellpose3", "cellpose", "monai", "smp"
+}
 assert not {"torch", "triton", "tensorflow", "cellpose", "dinov3", "monai"}.intersection(sys.modules)
+assert "exhale.analysis._cellpose3.models" not in sys.modules
 """
     subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
 
@@ -110,10 +113,13 @@ assert not {"torch", "triton", "tensorflow", "cellpose", "dinov3", "monai"}.inte
 def test_startup_checks_only_selected_backends(monkeypatch, installed):
     from exhale.analysis import segmentationmethods as methods
 
+    bundled_methods = set(installed)
+    if "cellpose" in installed:
+        bundled_methods.add("cellpose3")
     required = {
         module
         for method in methods.SEGMENTATION_METHODS
-        if method.method_id in installed
+        if method.method_id in bundled_methods
         for module in method.required_modules
     }
     monkeypatch.setattr(methods, "find_spec", lambda name: object() if name in required else None)
@@ -126,6 +132,7 @@ def test_startup_checks_only_selected_backends(monkeypatch, installed):
     monkeypatch.setattr(methods, "import_module", load)
     methods.check_installed_backends()
     assert ("stardist.models" in imports) == ("stardist" in installed)
+    assert ("exhale.analysis._cellpose3.models" in imports) == ("cellpose" in installed)
     assert ("cellpose.vit" in imports) == ("cellpose" in installed)
     assert ("monai.networks.nets" in imports) == ("monai" in installed or "smp" in installed)
     assert ("segmentation_models_pytorch" in imports) == ("smp" in installed)

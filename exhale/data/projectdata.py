@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from copy import deepcopy
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -12,7 +11,12 @@ from uuid import uuid4
 
 import numpy as np
 
-from .clustering import ABUNDANCE_DEFAULTS, DEFAULT_CLUSTERING_METHOD
+from .clustering import (
+    CLUSTERING_METHOD_IDS,
+    CLUSTERING_OPTION_DEFAULTS,
+    DEFAULT_CLUSTERING_METHOD,
+    DEFAULT_MINIMUM_CLUSTER_SIZE,
+)
 from .constants import CONCENTRATION_UNITS
 from .elementsettings import ElementSettingsDefaults
 from .imagesettings import ImageSettings
@@ -21,8 +25,11 @@ from .plotsettings import (
     MATRIX_PLOT_KEYS,
     MatrixPlotSettings,
     MatrixPublicationSettings,
+    PcaSettings,
 )
+from .region_annotations import RegionAnnotation
 from .segmentation import (
+    RegionMeasurementSettings,
     SegmentationOutput,
     SegmentationParameters,
     SegmentationPostprocessing,
@@ -208,72 +215,35 @@ class SegmentationResult:
 
 @dataclass(frozen=True)
 class ClusteringParameters:
-    """Method settings independent of segmentation; legacy class counts remain compatible."""
+    """Options captured for a clustering run."""
 
-    min_k: int = 3
-    max_k: int = 10
     method_options: dict = field(default_factory=dict)
 
 
 @dataclass
 class ClusteringSettings:
-    """Project configuration shared across runs; manual cutoffs belong to sample/element pairs."""
+    """Project-wide options stored per supported method."""
 
-    intensity: ClusteringParameters = field(default_factory=ClusteringParameters)
-    abundance: dict = field(default_factory=lambda: dict(ABUNDANCE_DEFAULTS))
-    abundance_by_method: dict[str, dict] = field(default_factory=dict)
-    cutoffs: dict[str, dict[str, float]] = field(default_factory=dict)
-
-    thresholds: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
-
-    method_cutoffs: dict[str, dict[str, dict[str, float | None]]] = field(default_factory=dict)
     minimum_sizes: dict[str, int] = field(default_factory=dict)
+    method_options: dict[str, dict] = field(default_factory=dict)
 
     def reset_method(self, method_id):
-        """Reset one method while preserving settings inherited by the other methods."""
-        if method_id == DEFAULT_CLUSTERING_METHOD:
-            self.intensity = ClusteringParameters()
-            return
-        # Older projects share manual relative cutoffs. Preserve the other
-        # method's effective overrides before discarding this legacy storage.
-        for other in ("cutoff-proximity", "tomato"):
-            if other == method_id:
-                continue
-            for sample_id in self.cutoffs:
-                values = self.parameters(sample_id, other).method_options["cutoff_scales"]
-                target = self.method_cutoffs.setdefault(other, {}).setdefault(sample_id, {})
-                for key, value in values.items():
-                    target.setdefault(key, value)
-        self.cutoffs.clear()
-        self.abundance_by_method[method_id] = dict(ABUNDANCE_DEFAULTS)
+        """Restore one method's default options."""
         self.minimum_sizes.pop(method_id, None)
-        self.thresholds.pop(method_id, None)
-        self.method_cutoffs.pop(method_id, None)
+        self.method_options.pop(method_id, None)
 
-    def parameters(self, sample_id, method_id):
-        """Capture effective options without tying editable settings to computed results."""
-        if method_id == DEFAULT_CLUSTERING_METHOD:
-            return deepcopy(self.intensity)
-        options = deepcopy(self.abundance_by_method.get(method_id, self.abundance))
-        options["auto_cutoff"] = True
-        if method_id in self.minimum_sizes:
-            options["min_cluster_size"] = self.minimum_sizes[method_id]
-        if method_id != "tomato":
-            options.pop("prominence", None)
-        options["cutoff_scales"] = dict(self.cutoffs.get(sample_id, {}))
-        thresholds = self.thresholds.get(method_id, {}).get(sample_id, {})
-        manual = {key: value for key, value in thresholds.items() if value is not None}
-        if manual:
-            options["thresholds"] = manual
-        for key in thresholds:
-            options["cutoff_scales"].pop(key, None)
-        for key, value in self.method_cutoffs.get(method_id, {}).get(sample_id, {}).items():
-            options.get("thresholds", {}).pop(key, None)
-            if value is None:
-                options["cutoff_scales"].pop(key, None)
-            else:
-                options["cutoff_scales"][key] = value
-        return ClusteringParameters(method_options=options)
+    def parameters(self, method_id):
+        """Capture the editable options, omitting values supplied by the method defaults."""
+        return ClusteringParameters(
+            method_options={
+                "min_cluster_size": self.minimum_sizes.get(method_id, DEFAULT_MINIMUM_CLUSTER_SIZE),
+                **{
+                    key: value
+                    for key, value in self.method_options.get(method_id, {}).items()
+                    if value != CLUSTERING_OPTION_DEFAULTS[method_id][key]
+                },
+            }
+        )
 
 
 @dataclass
@@ -289,13 +259,17 @@ class ClusteringResult:
     sidecar: str | None = None
 
     def __post_init__(self):
-        if (
-            not isinstance(self.method_id, str)
-            or not self.method_id
-            or Path(self.method_id).name != self.method_id
-            or self.method_id in (".", "..")
-        ):
-            raise ValueError("Invalid clustering method identity")
+        if self.method_id not in CLUSTERING_METHOD_IDS:
+            raise ValueError(f"Unknown clustering method: {self.method_id!r}")
+
+    def label_maps(self) -> dict[ElementRef, np.ndarray | None]:
+        """Return saved cluster masks by their original element references."""
+        return {
+            ref: element.cluster_labels
+            for ref, element in zip(
+                self.element_refs, self.xrf_sample.elements.values(), strict=True
+            )
+        }
 
 
 @dataclass
@@ -309,6 +283,7 @@ class Sample:
     # Missing key: inherit a project channel. None: explicitly skip it.
     channel_overrides: dict[str, ChannelOverride | None] = field(default_factory=dict)
     shape: tuple[int, int] | None = None
+    region_annotations: dict[str, RegionAnnotation] = field(default_factory=dict)
 
     @staticmethod
     def _channel_shape(channel: Channel) -> tuple[int, int]:
@@ -436,6 +411,8 @@ class ProjectData:
         self.abundance_units = CONCENTRATION_UNITS
         self.assets: dict[str, DataAsset] = {}
         self.samples: dict[str, Sample] = {}
+        self.sample_groups: dict[str, str] = {}
+        self.pca_settings = PcaSettings()
         self.sample_order_custom = False
         self.project_channels: dict[str, Channel] = {}
         self.images: dict[int, ImageSettings] = {}
@@ -443,9 +420,11 @@ class ProjectData:
         self.segmentation_edit_sessions: dict[str, SegmentationEditSession] = {}
         self.segmentation_previews: dict[str, dict[str, SegmentationPreview]] = {}
         self.segmentation_method: str | None = None
+        self.cellpose3_checkpoint: str | None = None
+        self.region_measurement_settings = RegionMeasurementSettings()
         self.clustering_results: dict[str, dict[str, ClusteringResult]] = {}
         self.clustering_method = DEFAULT_CLUSTERING_METHOD
-        self.analysis_clustering_method = DEFAULT_CLUSTERING_METHOD
+        self.analysis_clustering_method: str | None = None
         self.clustering_settings = ClusteringSettings()
         self.matrix_plot_settings = {key: MatrixPlotSettings() for key in MATRIX_PLOT_KEYS}
         self.matrix_plot_settings[CLUSTER_DISTANCES] = MatrixPlotSettings(
@@ -543,6 +522,25 @@ class ProjectData:
         if result.sample_id not in self.samples:
             raise KeyError(result.sample_id)
         self.clustering_results.setdefault(result.sample_id, {})[result.method_id] = result
+        if self.analysis_clustering_method is None:
+            self.analysis_clustering_method = result.method_id
+
+    def reconcile_analysis_method(self):
+        """Keep the selected method while any sample has results for it."""
+        available = {key for results in self.clustering_results.values() for key in results}
+        if self.analysis_clustering_method not in available:
+            self.analysis_clustering_method = next(
+                (key for key in CLUSTERING_METHOD_IDS if key in available), None
+            )
+
+    def remove_clustering_method(self, method_id):
+        """Discard the method's results and settings across the project."""
+        for sample_id, results in list(self.clustering_results.items()):
+            results.pop(method_id, None)
+            if not results:
+                del self.clustering_results[sample_id]
+        self.clustering_settings.reset_method(method_id)
+        self.reconcile_analysis_method()
 
     def create_empty_segmentation(self, sample_id, input_ref, shape) -> SegmentationCandidate:
         """Start manual annotation on a sample map, without running an inference method."""
@@ -979,7 +977,8 @@ class ProjectData:
         self.segmentation_histories.pop(sample.sample_id, None)
         self.segmentation_edit_sessions.pop(sample.sample_id, None)
         self.segmentation_previews.pop(sample.sample_id, None)
-        self.clustering_results.pop(sample.sample_id, None)
+        if self.clustering_results.pop(sample.sample_id, None):
+            self.reconcile_analysis_method()
         removed = sample.remove_asset_channels(asset_id)
         asset.source.close()
         self.assets.pop(asset_id)
@@ -1002,13 +1001,10 @@ class ProjectData:
         self.segmentation_histories.pop(sample_id, None)
         self.segmentation_edit_sessions.pop(sample_id, None)
         self.segmentation_previews.pop(sample_id, None)
-        self.clustering_results.pop(sample_id, None)
-        self.clustering_settings.cutoffs.pop(sample_id, None)
-        for thresholds in self.clustering_settings.thresholds.values():
-            thresholds.pop(sample_id, None)
-        for cutoffs in self.clustering_settings.method_cutoffs.values():
-            cutoffs.pop(sample_id, None)
+        if self.clustering_results.pop(sample_id, None):
+            self.reconcile_analysis_method()
         self.samples.pop(sample_id, None)
+        self.sample_groups.pop(sample_id, None)
         return removed
 
     def set_element_settings(self, ref: ElementRef, settings: Any) -> None:
@@ -1042,6 +1038,8 @@ class ProjectData:
         """Clear all project-owned sample state without replacing containers."""
         self.assets.clear()
         self.samples.clear()
+        self.sample_groups.clear()
+        self.pca_settings = PcaSettings()
         self.sample_order_custom = False
         self.project_channels.clear()
         self.images.clear()
@@ -1049,9 +1047,11 @@ class ProjectData:
         self.segmentation_edit_sessions.clear()
         self.segmentation_previews.clear()
         self.segmentation_method = None
+        self.cellpose3_checkpoint = None
+        self.region_measurement_settings = RegionMeasurementSettings()
         self.clustering_results.clear()
         self.clustering_method = DEFAULT_CLUSTERING_METHOD
-        self.analysis_clustering_method = DEFAULT_CLUSTERING_METHOD
+        self.analysis_clustering_method = None
         self.clustering_settings = ClusteringSettings()
         for settings in self.matrix_plot_settings.values():
             settings.reset()

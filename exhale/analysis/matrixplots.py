@@ -200,14 +200,23 @@ def correlation_matrix_spec(
     palette: str = "magnolia",
     show_values: bool = True,
     decimals: int = 2,
+    color_bar_label: str = "Pearson r",
+    nonnegative: bool = False,
 ) -> MatrixPlotSpec:
-    """Describe a Pearson-correlation matrix using the current default style."""
+    """Describe correlations or fractions using the chosen correlation scale."""
+    stops = MATRIX_PALETTES_BY_KEY[palette].color_stops
+    if nonnegative:
+        stops = tuple(
+            ColorStop((stop.position - 0.5) * 2, stop.color)
+            for stop in stops
+            if stop.position >= 0.5
+        )
     return MatrixPlotSpec(
         values=values,
         labels=labels,
-        levels=(-1.0, 1.0),
-        color_stops=MATRIX_PALETTES_BY_KEY[palette].color_stops,
-        color_bar_label="Pearson r",
+        levels=(0.0, 1.0) if nonnegative else (-1.0, 1.0),
+        color_stops=stops,
+        color_bar_label=color_bar_label,
         show_values=show_values,
         decimals=decimals,
     )

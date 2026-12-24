@@ -51,7 +51,7 @@ class SegmentationViewer(NapariHelper):
         *,
         fit=True,
         comparisons=(),
-        clustering_layers=(),
+        label_overlays=(),
         edit_session=None,
     ) -> None:
         """Show the exact returned labels, retaining pooled layers between results.
@@ -70,11 +70,11 @@ class SegmentationViewer(NapariHelper):
         self._ensure_layer_pools()
         comparisons = tuple(comparisons)
         comparison_ids = {candidate.candidate_id for candidate, _name in comparisons}
-        clustering_layers = tuple(clustering_layers)
-        clustering_ids = {identity for identity, _name, _data in clustering_layers}
+        label_overlays = tuple(label_overlays)
+        overlay_ids = {identity for identity, _name, _data in label_overlays}
         for layer in tuple(self.viewer.layers):
-            if "exhale_clustering_id" in layer.metadata:
-                if layer.metadata["exhale_clustering_id"] not in clustering_ids:
+            if "exhale_label_overlay_id" in layer.metadata:
+                if layer.metadata["exhale_label_overlay_id"] not in overlay_ids:
                     self._fixed_layers.pop(layer.metadata["exhale_role"], None)
                     self.viewer.layers.remove(layer)
                 else:
@@ -85,7 +85,7 @@ class SegmentationViewer(NapariHelper):
                     self.viewer.layers.remove(layer)
                 else:
                     self._set_layer_active(layer, False)
-        if result is None and input_map is None:
+        if result is None and input_map is None and not label_overlays:
             for layer in self.viewer.layers:
                 if layer.metadata.get("exhale_selection_overlay"):
                     layer.data = []
@@ -103,7 +103,12 @@ class SegmentationViewer(NapariHelper):
             else (result.processed_labels if edit_session is None else edit_session.labels)
         )
 
-        shape = result.processed_labels.shape if result is not None else np.shape(input_map)
+        if result is not None:
+            shape = result.processed_labels.shape
+        elif input_map is not None:
+            shape = np.shape(input_map)
+        else:
+            shape = np.shape(label_overlays[0][2])
         self._fixed_image(
             self.BACKGROUND_ROLE,
             np.zeros(shape, dtype=np.uint8),
@@ -163,17 +168,17 @@ class SegmentationViewer(NapariHelper):
                 SegmentationLayerSettings(layers={identity: candidate.comparison_presentation})
             )
             comparison_layers.append(layer)
-        cluster_layers = []
-        for identity, name, data in clustering_layers:
+        overlay_layers = []
+        for identity, name, data in label_overlays:
             if np.shape(data) != shape:
                 continue
             layer = self._fixed_labels(identity, data, name=name, visible=True, opacity=0.6)
             layer.editable = False
-            layer.metadata["exhale_clustering_id"] = identity
+            layer.metadata["exhale_label_overlay_id"] = identity
             layer.metadata[self.LAYER_ID_KEY] = identity
-            cluster_layers.append(layer)
+            overlay_layers.append(layer)
         self._set_active_layer_order(
-            (source_layer, *reference_layers, *cluster_layers, *comparison_layers, self.nuc_layer)
+            (source_layer, *reference_layers, *overlay_layers, *comparison_layers, self.nuc_layer)
         )
         settings = SegmentationLayerSettings(
             layers={

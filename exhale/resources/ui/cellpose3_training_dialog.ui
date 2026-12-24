@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>Cellpose3TrainingDialog</class>
+ <widget class="QDialog" name="Cellpose3TrainingDialog">
+  <property name="windowTitle"><string>Train Cellpose 3 model</string></property>
+  <property name="geometry"><rect><x>0</x><y>0</y><width>670</width><height>550</height></rect></property>
+  <layout class="QVBoxLayout" name="trainingLayout">
+   <item>
+    <layout class="QFormLayout" name="trainingOptions">
+     <item row="0" column="0"><widget class="QLabel" name="modelNameLabel"><property name="text"><string>Model name</string></property><property name="buddy"><cstring>modelName</cstring></property></widget></item>
+     <item row="0" column="1"><widget class="QLineEdit" name="modelName"/></item>
+     <item row="1" column="0"><widget class="QLabel" name="baseCheckpointLabel"><property name="text"><string>Base checkpoint</string></property><property name="buddy"><cstring>baseCheckpoint</cstring></property></widget></item>
+     <item row="1" column="1"><widget class="QComboBox" name="baseCheckpoint">
+      <property name="sizeAdjustPolicy"><enum>QComboBox::AdjustToMinimumContentsLengthWithIcon</enum></property>
+      <property name="minimumContentsLength"><number>20</number></property>
+     </widget></item>
+     <item row="2" column="0"><widget class="QLabel" name="epochsLabel"><property name="text"><string>Epochs</string></property><property name="buddy"><cstring>epochs</cstring></property></widget></item>
+     <item row="2" column="1"><widget class="QSpinBox" name="epochs"><property name="minimum"><number>1</number></property><property name="maximum"><number>5000</number></property><property name="value"><number>20</number></property></widget></item>
+     <item row="3" column="0"><widget class="QLabel" name="batchSizeLabel"><property name="text"><string>Batch size</string></property><property name="buddy"><cstring>batchSize</cstring></property></widget></item>
+     <item row="3" column="1"><widget class="QSpinBox" name="batchSize"><property name="minimum"><number>1</number></property><property name="maximum"><number>128</number></property><property name="value"><number>4</number></property></widget></item>
+     <item row="4" column="0"><widget class="QLabel" name="learningRateLabel"><property name="text"><string>Learning rate</string></property><property name="buddy"><cstring>learningRate</cstring></property></widget></item>
+     <item row="4" column="1"><widget class="QDoubleSpinBox" name="learningRate"><property name="decimals"><number>6</number></property><property name="minimum"><double>0.000001</double></property><property name="maximum"><double>1.0</double></property><property name="singleStep"><double>0.0001</double></property><property name="value"><double>0.0001</double></property></widget></item>
+     <item row="5" column="0"><widget class="QLabel" name="validationCountLabel"><property name="text"><string>Validation samples</string></property><property name="buddy"><cstring>validationCount</cstring></property></widget></item>
+     <item row="5" column="1"><widget class="QSpinBox" name="validationCount"/></item>
+    </layout>
+   </item>
+   <item><widget class="QTableWidget" name="trainingSamples">
+    <property name="editTriggers"><set>QAbstractItemView::NoEditTriggers</set></property>
+    <column><property name="text"><string>Sample</string></property></column>
+    <column><property name="text"><string>Reviewed mask</string></property></column>
+    <column><property name="text"><string>Use</string></property></column>
+   </widget></item>
+   <item><widget class="QPlainTextEdit" name="trainingLog"><property name="readOnly"><bool>true</bool></property></widget></item>
+   <item><layout class="QHBoxLayout" name="trainingButtons">
+    <item><widget class="QPushButton" name="startTraining"><property name="text"><string>Start training</string></property></widget></item>
+    <item><widget class="QPushButton" name="stopTraining"><property name="text"><string>Stop</string></property></widget></item>
+    <item><spacer name="buttonSpacer"><property name="orientation"><enum>Qt::Horizontal</enum></property><property name="sizeHint" stdset="0"><size><width>0</width><height>0</height></size></property></spacer></item>
+    <item><widget class="QPushButton" name="useCheckpoint"><property name="text"><string>Use for segmentation</string></property></widget></item>
+    <item><widget class="QDialogButtonBox" name="closeTraining"><property name="standardButtons"><set>QDialogButtonBox::Close</set></property></widget></item>
+   </layout></item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

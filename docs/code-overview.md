@@ -145,6 +145,19 @@ Exports the project's reviewed raw source maps and accepted instance masks as
 uncompressed TIFF pairs with a JSON provenance manifest. Review is independent of
 active selections. Stages complete datasets before publication, cleans up failed
 exports, preserves source values and label IDs, and releases newly read caches.
+Also exposes the same reviewed map and label pair directly to training.
+
+### `exhale/analysis/cellpose3_training.py`
+
+Fine-tunes Cellpose 3 from one saved project's reviewed masks. Holds out whole
+samples, uses the base checkpoint's inference scale for training targets, and
+reloads the new weights through the production inference path before publishing
+the checkpoint and training report.
+
+### `exhale/analysis/cellpose3_training_dialog.py`
+
+Previews the reviewed sample split, runs Cellpose 3 fine-tuning in a cancellable
+worker, and offers the finished checkpoint for project inference.
 
 ### `exhale/data/segmentationbatch.py`
 
@@ -206,6 +219,14 @@ Builds exact RGBA output from `ImageSettings`. `ImageComposer` handles merged
 and strip layouts, colours, labels, scale bars, resizing, and optional file
 output; `ComposedImageMapping` maps canvas pixels back to source coordinates.
 
+### `exhale/imaging/scalebar.py` and `annotations.py`
+
+`ScaleBarControls` edits the project's image defaults for single element maps
+and both Napari viewers, or a composition's own settings. The live overlay uses
+the visible image bounds and logical screen pixels per source pixel. Both
+preview and composition use `scale_bar_primitives` in `imagecomposer.py`.
+The overlay and PDF writer share Qt annotation painting.
+
 ### `exhale/imaging/imagecanvas.py`
 
 Provides the pyqtgraph image canvas. `ImageViewBox` keeps square pixels and
@@ -218,6 +239,11 @@ Displays histogram bins and two ordered draggable normalization limits using
 pyqtgraph.
 
 ## Main window and focused controllers
+
+### `exhale/edit_controller.py`
+
+Routes the Edit menu to the focused text editor, result table or matrix and
+updates command availability as focus, selection and clipboard contents change.
 
 ### `exhale/main_window.py`
 
@@ -247,11 +273,6 @@ Owns composed-image selection and editing, channel slots and local overrides,
 presentation defaults, the image-settings dialog, `ImageComposer` and canvas
 mapping, image export, and image-related UI state. The saved image collection
 remains owned by `ProjectData`.
-
-### `exhale/analysis/analysis_settings_dialog.py`
-
-Provides the generated controls used by the independent element-clustering
-options dialog.
 
 ### `exhale/imaging/image_settings_dialog.py`
 
@@ -301,58 +322,41 @@ single and batch execution, incremental publication and lightweight display of
 one element map with its clusters. Element switches reuse two pooled overlays
 and preserve the camera and shared map/cluster presentation. Each overlay has a
 color control; the full layer list is not replicated.
+Opens the morphology inspector for the displayed result and locates selected
+clusters on the map.
+
+### `exhale/analysis/cluster_morphology.py`
+
+Measures saved cluster labels and summarizes cluster size and shape by element.
+
+### `exhale/analysis/cluster_morphology_dialog.py`
+
+Runs morphology measurements in a background worker and presents the element
+summary, cluster table, area–abundance plot and CSV export.
 
 ### `exhale/data/clustering.py`
 
-Defines the default method ID, shared abundance defaults and immutable sample
-jobs containing all enabled
-elements, captured in stable order with separate keys, display names and refs.
+Defines supported method IDs and immutable sample jobs containing
+enabled elements in stable order, with separate keys, display names and refs.
 
 ### `exhale/analysis/clusteringmethods.py`
 
-Registers clustering methods with numerical execution and options-dialog
-adapters for intensity partitioning, Cutoff + proximity and ToMATo. An optional context adapter
-provides project/sample elements to a method's options dialog. Dependencies and
-model choices remain independent of segmentation.
-
-### `exhale/analysis/clustering_abundance.py`
-
-Computes a robust raw-median/neighbor-difference abundance cutoff and builds a
-proximity graph on candidate pixels. Returns connected graph components or
-GUDHI ToMATo groups merged by raw-abundance prominence. Filters by assigned-pixel
-count, preserves fragmented labels and stores actual cutoffs in existing sidecars.
-Shared validation, statistics and supported-window contrast cutoff estimation
-need no native clustering imports.
-
-### `exhale/analysis/abundance_clustering_options_dialog.py`
-
-Displays a project-wide sample-by-element grid with Auto checkboxes and manual
-cutoff spinboxes. Both abundance methods share project-owned settings; ToMATo
-also exposes prominence. `CutoffEstimateWorker` computes previews off the GUI
-thread and publishes cells incrementally, with cancellation and context guards.
-The details panel exposes the selected cell's calculation as copyable text.
-Designer source is `abundance_clustering_options_dialog.ui`, with a matching
-generated `_ui.py` module.
+Implements Texture + hysteresis, Otsu and Triangle, measures connected clusters,
+and dispatches independent element maps to a bounded thread pool.
 
 ### `exhale/analysis/clusteringbatch.py`
 
-Runs sample jobs sequentially in a background thread with independent captured
-parameters for each sample, reads original maps,
+Runs sample jobs sequentially in a background thread, reuses matching element
+results, reads original maps,
 saves results before publishing each completed sample, checks cancellation and
 continues after independent sample failures.
 
 Reports determinate progress across element processing and sample saves, including
 failed samples, while cancellation retains the last completed work position.
 
-### `exhale/analysis/clustering_batch_dialog.py`
-
-Chooses sample scope, reports enabled-element counts and unavailable inputs,
-and provides explicit selection of samples without output from this method. Designer source is
-`clustering_batch_dialog.ui`; generated output has the matching `_ui.py` suffix.
-
 ### `exhale/analysis/batchselection.py`
 
-Shares All/None/Unprocessed check-state actions between both batch dialogs.
+Provides All/None/Unprocessed check-state actions for segmentation batches.
 The checked rows define the scope directly; no separate skip policy filters jobs.
 
 ### `exhale/data/segmentation.py`
@@ -490,14 +494,61 @@ results cannot replace a different selection or a newly loaded project.
 
 ### `exhale/analysis/correlations.py`
 
-Computes element Pearson-correlation matrices with pairwise finite-value
-filtering, between-sample similarities from aligned correlation fingerprints,
-and value-positioned density grids for element scatter views.
+Computes element Pearson, Spearman, split, and Manders matrices over
+selected regions. Also provides the spatial block-shuffle test, similarities
+from aligned correlation fingerprints, and density grids for element scatter.
+
+### `exhale/analysis/scatter.py`
+
+Prepares paired finite pixels, linear fits, legend positions and density
+scales. Accumulates ordinary scatter markers at the current viewport size.
+
+### `exhale/analysis/cohort.py`
+
+Summarizes aligned element-pair fingerprints and implements the group and
+element-label permutation tests used by cohort analysis.
+
+### `exhale/analysis/cohort_dialog.py`
+
+Uses the existing Sample similarities result for cohort summaries, project-owned
+sample group assignments, background tests and CSV export.
+
+### `exhale/analysis/tablemodel.py`
+
+Displays numerical result tables in Qt, exposes numeric values for sorting,
+and fits column widths in proportion to their headings.
+
+### `exhale/analysis/pca.py`
+
+Computes full element-map PCA with optional centering and scaling, missing-pixel
+handling, and spatial autocorrelation for component maps.
+
+### `exhale/analysis/pca_controller.py`
+
+Captures selected maps, runs PCA in a worker, and presents the loadings, scree,
+and component maps. Exports tables and individual maps with input provenance.
+
+### `exhale/analysis/region_measurements.py`
+
+Measures per-element abundance and optional cluster overlap within labelled
+nuclei and nearest-nucleus rings, and assigns optional annotation labels by
+nucleus overlap.
+
+### `exhale/data/region_annotations.py`
+
+Validates imported TIFF label maps and reads or writes their immutable
+sample annotation sidecars.
+
+### `exhale/analysis/region_controller.py`
+
+Captures reviewed segmentation references and element inputs, runs measurements
+in a background worker, and presents and exports the results with provenance.
 
 ### `exhale/analysis/cluster_distances.py`
 
 Computes directed mean nearest-centroid distances between the segmented
-clusters of each pair of elements in physical project units. Simulates complete
+clusters of each pair of elements in physical project units and centroid
+coincidence within a pixel radius. Simulates complete
 directed matrices within the unexpanded union of segmentation cluster masks,
 returning null means and unbiased variances in pixels for resolution-independent
 caching and normalization, and empirical percentiles from strictly lower
@@ -505,23 +556,20 @@ simulated means.
 
 ### `exhale/analysis/analysisworker.py`
 
-Defines segmentation-only `AnalysisWorker` and independent `ClusteringWorker`,
-sharing only `AnalysisTask` execution, output capture, progress and cancellation.
-Segmentation returns a pure `SegmentationOutput`; only clustering imports and
-constructs the legacy `XRFSample`. Completion or failure is returned through Qt signals.
+Defines the segmentation worker and the shared analysis task used for output
+capture, progress and cancellation. Segmentation returns a `SegmentationOutput`.
+Completion or failure is returned through Qt signals.
 
 ### `exhale/xrf_refcopy/xrf_sample_class.py`
 
 Defines the legacy `XRFSample` used by element clustering and its sidecars.
-It clusters element channels and retains region-table/export data from existing
-results. Old combined `process()` and segmentation entry points are removed;
-segmentation uses the independent backend and result model.
+It retains clustered channels and publishes each sample's cluster label TIFFs
+and measurement CSVs.
 
 ### `exhale/xrf_refcopy/xrf_element_channel.py`
 
-Defines `ElementChannel`, which log-transforms an element map, selects an exact
-one-dimensional intensity partition, labels small connected regions, and
-records their properties.
+Defines `ElementChannel`, the container for an element map, cluster labels,
+measurements, and thresholds.
 
 ### `exhale/xrf_refcopy/xrf_other_channel.py`
 
@@ -531,12 +579,18 @@ segmentation method.
 
 ### `exhale/xrf_refcopy/xrf_utils.py`
 
-Contains region operations, membrane expansion, intensity filtering and exact
-weighted intensity partitioning for downstream analysis. Log scaling ignores
-non-finite source pixels; element clustering leaves those pixels unlabeled. StarDist loading and
-inference helpers are removed; clustering imports no neural backend.
+Contains legacy region operations, membrane expansion, intensity filtering and
+the tissue log transform. Log scaling ignores non-finite source pixels.
 
 ## Visualization and reusable widgets
+
+### `exhale/analysis/napari_export.py` and `view_export.py`
+
+The two Napari viewers share controls, a scale overlay and a renderer for
+the visible source pixels. The image layout and publication writer accept
+RGBA pixels independently of Napari and place the scale bar in page units.
+Element maps shares the export dialog and layout. Its composition renderer
+draws the complete layout with each panel using the saved sample rectangle.
 
 ### `exhale/analysis/naparihelper.py`
 
@@ -570,7 +624,8 @@ each halfway from the original HSV component to its maximum.
 ### `exhale/analysis/correlationwidgets.py`
 
 Provides independent reusable correlation-matrix views and the pyqtgraph
-heat-map/scatter plotting widgets used by the Correlations tab.
+heat-map/scatter plotting widgets. PlotColorBar positions the right-hand label
+for both matrices and PCA component maps.
 
 ### `exhale/analysis/matrixplots.py`
 
@@ -584,8 +639,23 @@ used by project settings.
 
 ### `exhale/analysis/matrix_export_dialog.py`
 
-Edits project-wide matrix typography and the physical dimensions and appearance
-settings belonging to one publication matrix plot.
+Edits project-wide typography and per-plot dimensions, resolution and
+appearance for matrices, component maps, scree plots, element scatter and image views.
+
+### `exhale/analysis/chart_export.py`
+
+Measures axes and renders point scatter, density scatter and linear or
+logarithmic scree figures with the shared publication writers.
+
+### `exhale/analysis/component_export.py`
+
+Lays out a PCA score map and its optional colour scale and renders the signed
+scores with the chosen diverging palette.
+
+### `exhale/analysis/figure_export.py`
+
+Shares colour scale drawing, publication fonts and the PDF, PNG and SVG
+writers for matrices, component maps, scree plots, element scatter and image views.
 
 ### `exhale/analysis/matrixpdf.py`
 
@@ -606,8 +676,11 @@ channel/header control rows used by the main window.
 
 ### `exhale/widgets.py`
 
-Contains small general Qt helpers: square icon buttons and deferred splitter
+Contains result tables with tab-separated selection copying, square icon buttons and deferred splitter
 initialization for pages which are hidden during initial layout.
+`PlotControls` positions tool buttons from right to left inside the canvas or
+pyqtgraph view box, leaving axes and colour bars clear. It paints the frame
+separately so the icon remains opaque when the pointer leaves the button.
 
 `ItemTreeWidget` provides common native tree-based construction for flat lists
 and hierarchical views. Multi-column views explicitly show their headers.
@@ -689,10 +762,9 @@ dialog's runtime-information table.
 
 ## Generated UI modules and resources
 
-`exhale/analysis/analysis_settings_dialog_ui.py`,
+`exhale/analysis/cohort_dialog_ui.py`,
 `exhale/analysis/segmentation_options_dialog_ui.py`,
 `exhale/analysis/segmentation_batch_dialog_ui.py`,
-`exhale/analysis/clustering_batch_dialog_ui.py`,
 `exhale/imaging/image_settings_dialog_ui.py`, `exhale/main_window_ui.py`, and
 `exhale/settings_dialog_ui.py` are generated from the same base names under
 `exhale/resources/ui/`. Edit the `.ui` files and regenerate; never edit or

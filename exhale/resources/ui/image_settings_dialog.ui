@@ -7,132 +7,13 @@
     <x>0</x>
     <y>0</y>
     <width>450</width>
-    <height>361</height>
+    <height>200</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Image settings</string>
+   <string>Labels and scale bar</string>
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout_9">
-     <item>
-      <widget class="ColorButton" name="composeScalebarColor">
-       <property name="sizePolicy">
-        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-         <horstretch>0</horstretch>
-         <verstretch>0</verstretch>
-        </sizepolicy>
-       </property>
-       <property name="minimumSize">
-        <size>
-         <width>15</width>
-         <height>0</height>
-        </size>
-       </property>
-       <property name="maximumSize">
-        <size>
-         <width>30</width>
-         <height>16777214</height>
-        </size>
-       </property>
-       <property name="text">
-        <string/>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="label_11">
-       <property name="text">
-        <string>Scalebar color</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="ColorButton" name="composeScalebarBgColor">
-       <property name="sizePolicy">
-        <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
-         <horstretch>0</horstretch>
-         <verstretch>0</verstretch>
-        </sizepolicy>
-       </property>
-       <property name="minimumSize">
-        <size>
-         <width>15</width>
-         <height>0</height>
-        </size>
-       </property>
-       <property name="maximumSize">
-        <size>
-         <width>30</width>
-         <height>16777215</height>
-        </size>
-       </property>
-       <property name="text">
-        <string/>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QCheckBox" name="composeScalebarBg">
-       <property name="text">
-        <string>Background</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout_5">
-     <item>
-      <widget class="QLabel" name="label_2">
-       <property name="text">
-        <string>Scalebar position</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QComboBox" name="composeScalebar"/>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout" stretch="1,1,0">
-     <item>
-      <widget class="QLabel" name="label">
-       <property name="text">
-        <string>Font size</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QDoubleSpinBox" name="composeFontsize">
-       <property name="decimals">
-        <number>1</number>
-       </property>
-       <property name="minimum">
-        <double>1.000000000000000</double>
-       </property>
-       <property name="maximum">
-        <double>100.000000000000000</double>
-       </property>
-       <property name="stepType">
-        <enum>QAbstractSpinBox::AdaptiveDecimalStepType</enum>
-       </property>
-       <property name="value">
-        <double>10.000000000000000</double>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="label_5">
-       <property name="text">
-        <string>points</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
-   </item>
    <item>
     <layout class="QHBoxLayout" name="horizontalLayout_2">
      <item>
@@ -167,13 +48,6 @@
        </property>
       </widget>
      </item>
-     <item>
-      <widget class="QCheckBox" name="composeElementBorders">
-       <property name="text">
-        <string>Colored borders</string>
-       </property>
-      </widget>
-     </item>
     </layout>
    </item>
    <item>
@@ -197,68 +71,19 @@
      </item>
     </layout>
    </item>
-   <item>
-    <layout class="QHBoxLayout" name="horizontalLayout_3" stretch="2,1,0">
-     <item>
-      <widget class="QLabel" name="label_3">
-       <property name="text">
-        <string>PDF resolution</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QSpinBox" name="composeDPI">
-       <property name="minimum">
-        <number>1</number>
-       </property>
-       <property name="maximum">
-        <number>1200</number>
-       </property>
-       <property name="value">
-        <number>300</number>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="label_4">
-       <property name="text">
-        <string>DPI</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
-   </item>
-   <item>
-    <spacer name="verticalSpacer">
-     <property name="orientation">
-      <enum>Qt::Vertical</enum>
-     </property>
-     <property name="sizeHint" stdset="0">
-      <size>
-       <width>20</width>
-       <height>40</height>
-      </size>
-     </property>
-    </spacer>
-   </item>
-   <item>
-    <layout class="QHBoxLayout" name="projectDefaultsLayout">
-     <item>
-      <widget class="QPushButton" name="applyProjectDefaults">
-       <property name="text">
-        <string>Apply project defaults</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="useAsProjectDefaults">
-       <property name="text">
-        <string>Use as project defaults</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
-   </item>
+   <item><layout class="QHBoxLayout" name="labelSizeLayout">
+    <item><widget class="QLabel" name="labelSizeLabel">
+     <property name="text"><string>Label size in preview</string></property>
+     <property name="buddy"><cstring>labelSize</cstring></property>
+    </widget></item>
+    <item><widget class="QDoubleSpinBox" name="labelSize">
+     <property name="decimals"><number>1</number></property>
+     <property name="minimum"><double>0.1</double></property>
+     <property name="suffix"><string> px</string></property>
+     <property name="keyboardTracking"><bool>false</bool></property>
+    </widget></item>
+   </layout></item>
+   <item><layout class="QVBoxLayout" name="scaleLayout"/></item>
    <item>
     <widget class="QDialogButtonBox" name="buttonBox">
      <property name="orientation">

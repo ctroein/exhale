@@ -14,7 +14,7 @@ _PACKAGE_DISTRIBUTIONS = (
     ("QtPy", "QtPy"),
     ("NumPy", "numpy"),
     ("SciPy", "scipy"),
-    ("GUDHI", "gudhi"),
+    ("scikit-image", "scikit-image"),
     ("pandas", "pandas"),
     ("h5py", "h5py"),
     ("tifffile", "tifffile"),

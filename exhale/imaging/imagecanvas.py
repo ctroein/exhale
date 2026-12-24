@@ -7,8 +7,8 @@ import pyqtgraph as pg
 from qtpy import QtCore, QtGui, QtWidgets
 
 from .. import icons
-from ..tooltips import IMAGE_CANVAS_FIT
-from ..widgets import IconToolButton
+from ..tooltips import IMAGE_CANVAS_FIT, IMAGE_SCALE_BAR, PROJECT_SCALE_BAR
+from ..widgets import IconToolButton, PlotControls
 from .imagecomposer import (
     ColoredRasterPrimitive,
     LinePrimitive,
@@ -18,6 +18,7 @@ from .imagecomposer import (
     _outline_color,
     _qt_text_path,
 )
+from .scalebar import ScaleBarOverlay
 
 
 def _qcolor(rgba):
@@ -113,6 +114,56 @@ class ImageViewBox(pg.ViewBox):
         self.setMouseMode(self.PanMode)
         self.full_image_rect = None
         self._constraining_range = False
+        self.composition = None
+        self._drag_frame = None
+
+    frameChanged = QtCore.Signal(object)
+
+    def wheelEvent(self, event, axis=None):
+        if self.composition is None:
+            return super().wheelEvent(event, axis)
+        event.accept()
+        point = self.mapToView(event.pos())
+        x, y, w, h = self.composition.panel_at(point.x(), point.y())
+        self.zoom_frame(0.8 ** (event.delta() / 120), (point.x() - x) / w, (point.y() - y) / h)
+
+    def mouseDragEvent(self, event, axis=None):
+        if self.composition is None:
+            return super().mouseDragEvent(event, axis)
+        event.accept()
+        if event.button() != QtCore.Qt.LeftButton:
+            return
+        start = self.mapToView(event.buttonDownPos())
+        _, _, width, height = self.composition.panel_at(start.x(), start.y())
+        if event.isStart():
+            self._drag_frame = self.composition.frame
+        delta = start - self.mapToView(event.pos())
+        self.pan_frame(delta.x() / width, delta.y() / height, self._drag_frame)
+
+    def zoom_frame(self, factor, fx=0.5, fy=0.5):
+        """Keep the source position under the pointer fixed where the sample permits."""
+        x, y, w, h = self.composition.frame
+        width, height = self.composition.sample_size
+        # Derive both axes from the original aspect to avoid cumulative rounding drift.
+        span = max(width, height)
+        new_span = min(span, max(1, round(max(w, h) * factor)))
+        if new_span == max(w, h) and factor != 1:
+            new_span = min(span, max(1, new_span + (1 if factor > 1 else -1)))
+        nw, nh = max(1, round(width * new_span / span)), max(1, round(height * new_span / span))
+        self._set_frame(
+            x + (w - nw) * min(1, max(0, fx)), y + (h - nh) * min(1, max(0, fy)), nw, nh
+        )
+
+    def pan_frame(self, fx, fy, frame=None):
+        x, y, w, h = frame or self.composition.frame
+        self._set_frame(x + fx * w, y + fy * h, w, h)
+
+    def _set_frame(self, x, y, w, h):
+        width, height = self.composition.sample_size
+        x = min(max(0, round(x)), width - w)
+        y = min(max(0, round(y)), height - h)
+        frame = None if (w, h) == (width, height) else (x, y, w, h)
+        self.frameChanged.emit(frame)
 
     def setRange(self, *args, **kwargs):
         super().setRange(*args, **kwargs)
@@ -186,16 +237,37 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         self.view_box.addItem(self.image_item)
         self._composition_items = []
         self._composition_mode = False
-        self.composition_description = None
+        self.view_box.composition = None
         self.view_box.disableAutoRange()
         self.scene().sigMouseMoved.connect(self._mouse_moved)
         self.scene().sigMouseClicked.connect(self._mouse_clicked)
 
         self.fit_button = IconToolButton(icons.IconName.MAXIMIZE, self)
         self.fit_button.setToolTip(IMAGE_CANVAS_FIT)
-        self.fit_button.setAutoRaise(True)
-        self.fit_button.clicked.connect(self.fit_image)
-        self._place_fit_button()
+        self.fit_button.clicked.connect(self.reset_view)
+        self.scale_button = IconToolButton(icons.IconName.ADJUSTMENTS, self)
+        self.scale_settings = None
+        self.scale_overlay = ScaleBarOverlay(self.viewport(), self._scale_geometry, self.fit_button)
+        self.view_box.sigRangeChanged.connect(self.scale_overlay.update)
+        self.view_box.sigResized.connect(self._fit_composition)
+        self.export_button = IconToolButton(icons.IconName.SCREENSHOT, self)
+        self.export_button.setToolTip("Export the visible image as PDF, PNG, SVG, TIFF or JPEG.")
+        self.controls = PlotControls(
+            self, self.fit_button, self.export_button, self.scale_button, view=self.view_box
+        )
+        self.scale_button.hide()
+        self.export_button.hide()
+
+    @property
+    def composition_description(self):
+        return self.view_box.composition
+
+    def _scale_geometry(self):
+        if self.scale_settings is None or self.view_box.full_image_rect is None:
+            return None
+        bounds = self.image_item.sceneBoundingRect()
+        zoom = bounds.width() / self.view_box.full_image_rect.width()
+        return self.scale_settings.for_plot(self.plot_type), bounds, zoom
 
     def reload_appearance(self):
         """Apply the current application palette to the canvas."""
@@ -203,20 +275,7 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         if hasattr(self, "fit_button"):
             self.fit_button.reload_icon()
 
-    def _place_fit_button(self):
-        """Keep the fit control inside the canvas's upper-right corner."""
-        if not hasattr(self, "fit_button"):
-            return
-        margin = 6
-        self.fit_button.adjustSize()
-        self.fit_button.move(self.width() - self.fit_button.width() - margin, margin)
-        self.fit_button.raise_()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._place_fit_button()
-
-    def set_image(self, data, *, reset_view=False):
+    def set_image(self, data, *, reset_view=False, scale_settings=None, plot_type=None):
         """Set a 2-D map in [0, 1] or an (H, W, 4) uint8 composed image.
 
         Fit the first image, or when explicitly requested. Updating the image
@@ -230,7 +289,7 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         first_image = self.view_box.full_image_rect is None
         self._clear_composition_items()
         self._composition_mode = False
-        self.composition_description = None
+        self.view_box.composition = None
         self.image_item.setImage(
             np.array(data, copy=True, order="C"),
             autoLevels=False,
@@ -240,6 +299,12 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         self.image_item.setRect(QtCore.QRectF(0, 0, width, height))
         self.image_item.setZValue(0)
         self.view_box.full_image_rect = self.image_item.boundingRect()
+        self.plot_type = plot_type
+        self.scale_settings = scale_settings
+        self.scale_button.setToolTip(PROJECT_SCALE_BAR)
+        self.scale_button.setVisible(scale_settings is not None)
+        self.export_button.setVisible(scale_settings is not None)
+        self.scale_overlay.update()
         if first_image or reset_view:
             self.fit_image()
         else:
@@ -247,7 +312,6 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
 
     def set_composition(self, description, *, reset_view=False):
         """Display native rasters and annotations from a composition description."""
-        first_image = self.view_box.full_image_rect is None
         previous = self.composition_description
         reusable = (
             self._composition_mode
@@ -282,14 +346,17 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
                 self.view_box.addItem(item)
                 self._composition_items.append(item)
 
+        self.scale_settings = None
+        self.scale_button.setToolTip(IMAGE_SCALE_BAR)
+        self.scale_button.show()
+        self.export_button.show()
+        self.scale_overlay.update()
         self._composition_mode = True
-        self.composition_description = description
+        self.view_box.composition = description
         bounds = QtCore.QRectF(0, 0, description.size[0], description.size[1])
         self.view_box.full_image_rect = bounds
-        if first_image or reset_view:
+        if reset_view or previous is None or previous.size != description.size:
             self.fit_image()
-        else:
-            self.view_box._constrain_to_image()
 
     @staticmethod
     def _composition_kind(primitive):
@@ -308,6 +375,11 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
 
     def _update_composition_item(self, item, primitive):
         if isinstance(primitive, ColoredRasterPrimitive):
+            item.setCompositionMode(
+                QtGui.QPainter.CompositionMode.CompositionMode_Plus
+                if primitive.additive
+                else QtGui.QPainter.CompositionMode.CompositionMode_SourceOver
+            )
             item.setLookupTable(self._colored_lut(primitive.color))
             item.setImage(np.asarray(primitive.array), autoLevels=False, levels=(0, 1))
             item.setRect(QtCore.QRectF(*primitive.rect))
@@ -332,7 +404,9 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         elif isinstance(primitive, LinePrimitive):
             start, end = primitive.xy
             item.setLine(QtCore.QLineF(QtCore.QPointF(*start), QtCore.QPointF(*end)))
-            item.setPen(QtGui.QPen(_qcolor(primitive.fill), primitive.width))
+            pen = QtGui.QPen(_qcolor(primitive.fill), primitive.width)
+            pen.setCapStyle(QtCore.Qt.PenCapStyle.FlatCap)
+            item.setPen(pen)
         elif isinstance(primitive, TextPrimitive):
             item.update_primitive(primitive)
         else:
@@ -341,7 +415,6 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
     def _composition_item(self, primitive):
         if isinstance(primitive, ColoredRasterPrimitive):
             item = pg.ImageItem(axisOrder="row-major")
-            item.setCompositionMode(QtGui.QPainter.CompositionMode.CompositionMode_Plus)
             self._update_composition_item(item, primitive)
             return item
         if isinstance(primitive, RasterPrimitive):
@@ -367,6 +440,16 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
             self.view_box.removeItem(item)
         self._composition_items.clear()
 
+    def _fit_composition(self):
+        if self.composition_description is not None:
+            self.fit_image()
+
+    def reset_view(self):
+        if self.composition_description is not None:
+            self.view_box.frameChanged.emit(None)
+        else:
+            self.fit_image()
+
     def fit_image(self):
         """Show the complete image at square-pixel aspect ratio."""
         if self.view_box.full_image_rect is not None:
@@ -374,6 +457,9 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
 
     def _pan(self, x_fraction=0, y_fraction=0):
         """Move by a fraction of the currently visible data range."""
+        if self.composition_description is not None:
+            self.view_box.pan_frame(x_fraction, y_fraction)
+            return
         x_range, y_range = self.view_box.viewRange()
         self.view_box.translateBy(
             x=x_fraction * (x_range[1] - x_range[0]), y=y_fraction * (y_range[1] - y_range[0])
@@ -381,12 +467,15 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
 
     def _zoom(self, factor):
         """Zoom around the centre of the current view."""
-        self.view_box.scaleBy((factor, factor))
+        if self.composition_description is not None:
+            self.view_box.zoom_frame(factor)
+        else:
+            self.view_box.scaleBy((factor, factor))
 
     def keyPressEvent(self, event):
         key = event.key()
         if key == QtCore.Qt.Key.Key_Home:
-            self.fit_image()
+            self.reset_view()
         elif key == QtCore.Qt.Key.Key_Left:
             self._pan(x_fraction=-0.1)
         elif key == QtCore.Qt.Key.Key_Right:
@@ -408,8 +497,12 @@ class ImageCanvas(pg.GraphicsLayoutWidget):
         """Discard the image; the next image starts fitted to the canvas."""
         self._clear_composition_items()
         self._composition_mode = False
-        self.composition_description = None
+        self.view_box.composition = None
         self.image_item.clear()
+        self.scale_settings = None
+        self.scale_button.hide()
+        self.export_button.hide()
+        self.scale_overlay.update()
         self.view_box.full_image_rect = None
 
     def pixel_at_scene(self, scene_position):

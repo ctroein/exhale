@@ -8,6 +8,20 @@ from skimage.segmentation import expand_labels
 
 
 @dataclass(frozen=True)
+class RegionMeasurementSettings:
+    """Project choices for measurements inside and around nuclei."""
+
+    ring_width_px: int = 5
+    count_clusters: bool = False
+
+    def __post_init__(self):
+        if type(self.ring_width_px) is not int or not 0 <= self.ring_width_px <= 200:
+            raise ValueError("Region ring width must be an integer from 0 to 200 pixels")
+        if not isinstance(self.count_clusters, bool):
+            raise TypeError("Cluster counting must be true or false")
+
+
+@dataclass(frozen=True)
 class SegmentationPostprocessing:
     """Reversible boundary resizing followed by whole-instance area filtering."""
 
@@ -47,6 +61,13 @@ def resize_segments(labels, distance):
         distances = ndimage.distance_transform_edt(np.pad(mask, 1))[1:-1, 1:-1]
         result[bounds][mask & (distances <= -distance)] = 0
     return result
+
+
+def perinuclear_labels(nuclei, width):
+    """Assign background within the ring width to its nearest nucleus."""
+    if width == 0:
+        return np.zeros_like(nuclei)
+    return np.where(nuclei == 0, resize_segments(nuclei, width), 0)
 
 
 def segment_areas(labels):

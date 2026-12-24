@@ -9,6 +9,7 @@ from pathlib import Path
 from qtpy import QtCore, QtWidgets
 
 from .. import application_name
+from ..analysis.segmentationio import remove_retired_clustering_sidecars
 from ..data.constants import CONCENTRATION_UNITS
 from ..data.elementsettings import ElementSettingsDefaults
 from ..data.imagesettings import ImageSettings
@@ -122,6 +123,40 @@ class ProjectManager:
             "Training export complete",
             f"Exported reviewed training data for {count} samples to:\n{destination}",
         )
+
+    def train_segmentation_model(self):
+        """Fine-tune a local model from this project's reviewed masks."""
+        from ..analysis.cellpose3_training_dialog import Cellpose3TrainingDialog
+        from ..analysis.segmentationmethods import segmentation_method
+        from ..analysis.trainingio import reviewed_candidates
+
+        window = self.window
+        analysis = window.analysis_controller
+        if (
+            analysis.worker is not None
+            or analysis.batch.active
+            or window.clustering_controller.worker is not None
+        ):
+            window.show_error("Another analysis is running.")
+            return
+        reason = segmentation_method("cellpose3").unavailable_reason()
+        if reason is not None:
+            window.show_error("Cellpose 3 training is unavailable.", reason)
+            return
+        if not reviewed_candidates(window.project_data):
+            window.show_error("Mark a segmentation as reviewed before training.")
+            return
+        if not self.require_project_directory(
+            "Trained models are stored in the project directory."
+        ):
+            return
+        dialog = Cellpose3TrainingDialog(window)
+        try:
+            if dialog.exec() == QtWidgets.QDialog.Accepted and dialog.checkpoint is not None:
+                analysis.select_cellpose3_checkpoint(dialog.checkpoint)
+        finally:
+            dialog.shutdown()
+            dialog.deleteLater()
 
     def new_project(self) -> bool:
         w = self.window
@@ -298,6 +333,7 @@ class ProjectManager:
         if self.window.project_dir is None:
             return self._save_new_project()
         if not self.window.project_state_manager.compare_now():
+            remove_retired_clustering_sidecars(self.window.project_dir)
             return True
         if not self._save_to(self.window.project_dir):
             return False

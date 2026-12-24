@@ -12,12 +12,18 @@ from ..analysis.segmentationio import (
     clustering_relative_path,
     load_segmentation,
     load_xrf_sample,
+    remove_retired_clustering_sidecars,
     remove_unreferenced_snapshots,
     save_candidate,
 )
-from ..data.clustering import DEFAULT_CLUSTERING_METHOD
+from ..data.clustering import (
+    CLUSTERING_METHOD_IDS,
+    CLUSTERING_OPTION_DEFAULTS,
+    DEFAULT_CLUSTERING_METHOD,
+)
 from ..data.elementsettings import ElementSettings, ElementSettingsDefaults, Normalizers
 from ..data.imagesettings import Colorschemes, ImageSettings, Layouts, Scalebars
+from ..data.plotsettings import PcaSettings, dimension_from_json
 from ..data.projectdata import (
     ChannelOverride,
     ClusteringParameters,
@@ -30,7 +36,8 @@ from ..data.projectdata import (
     SegmentationPreview,
     SegmentationResult,
 )
-from ..data.segmentation import SegmentationPostprocessing
+from ..data.region_annotations import load_annotation, save_annotation
+from ..data.segmentation import RegionMeasurementSettings, SegmentationPostprocessing
 from ..data.segmentationediting import SegmentationEditSession
 from ..data.segmentationhistory import SegmentationCandidate, SegmentationHistory, SegmentationRun
 from ..data.source_refs import ElementRef, LoadedSource, open_source
@@ -164,10 +171,15 @@ def _image_options_to_json(image, *, include_resolution=False):
     obj = {
         "layout": image.layout.name,
         "scalebar": image.scalebar.name,
+        "scale_corner": image.scale_corner.name,
+        "font_ratio": image.font_ratio,
+        "channel_panels": image.channel_panels,
         "scalebar_color": list(image.scalebarColor),
         "scalebar_bg_color": list(image.scalebarBgColor),
         "scalebar_bg_alpha": image.scalebarBgAlpha,
-        "fontsize": image.fontsize,
+        "font_family": image.font_family,
+        "width_mm": image.width_mm,
+        "height_mm": image.height_mm,
         "border_color": list(image.borderColor),
         "border_width": image.borderWidth,
         "panel_labels": image.panelLabels,
@@ -182,6 +194,7 @@ def _image_options_to_json(image, *, include_resolution=False):
     }
     if include_resolution:
         obj["resolution"] = list(image.resolution)
+        obj["plot_scale_bars"] = dict(image.plot_scale_bars)
     return obj
 
 
@@ -190,11 +203,25 @@ def _apply_image_options(image, obj):
     import numpy as np
 
     image.layout = Layouts[obj.get("layout", image.layout.name)]
-    image.scalebar = Scalebars[obj.get("scalebar", image.scalebar.name)]
+    image.setScalebar(Scalebars[obj.get("scalebar", image.scalebar.name)])
+    image.scale_corner = Scalebars[obj.get("scale_corner", image.scale_corner.name)]
+    if image.scale_corner == Scalebars.NONE:
+        image.scale_corner = Scalebars.LL
+    visibility = obj.get("plot_scale_bars", {})
+    image.plot_scale_bars = {
+        key: bool(visibility.get(key, image.scalebar != Scalebars.NONE))
+        for key in image.plot_scale_bars
+    }
+    image.font_ratio = float(obj.get("font_ratio", image.font_ratio))
+    if not 0 < image.font_ratio <= 1:
+        raise ValueError("Invalid annotation size")
+    image.channel_panels = bool(obj.get("channel_panels", False))
     image.scalebarColor = list(obj.get("scalebar_color", image.scalebarColor))
     image.scalebarBgColor = list(obj.get("scalebar_bg_color", image.scalebarBgColor))
     image.scalebarBgAlpha = obj.get("scalebar_bg_alpha", image.scalebarBgAlpha)
-    image.fontsize = obj.get("fontsize", image.fontsize)
+    image.font_family = obj.get("font_family", image.font_family)
+    image.width_mm = dimension_from_json(obj.get("width_mm", image.width_mm), "width")
+    image.height_mm = dimension_from_json(obj.get("height_mm", image.height_mm), "height")
     image.borderColor = obj.get("border_color", image.borderColor)
     image.borderWidth = obj.get("border_width", image.borderWidth)
     image.panelLabels = obj.get("panel_labels", image.panelLabels)
@@ -242,6 +269,7 @@ def _imagesettings_to_json(img_id: int, im: ImageSettings) -> dict[str, Any]:
             )
         ),
         **_image_options_to_json(im),
+        "frame": list(im.frame) if im.frame else None,
         "elements": elements,
     }
 
@@ -254,6 +282,15 @@ def _imagesettings_from_json(obj: dict[str, Any], project_data: ProjectData) -> 
         raise ValueError(f"Image {obj['name']!r} refers to an unknown sample")
     im = ImageSettings(obj["name"], sample_id=sample_id, sample_source_ids=sample_source_ids)
     _apply_image_options(im, obj)
+    if obj.get("frame") is not None:
+        x, y, width, height = obj["frame"]
+        if (
+            not all(type(v) is int for v in (x, y, width, height))
+            or min(x, y) < 0
+            or min(width, height) < 1
+        ):
+            raise ValueError("Invalid image frame")
+        im.frame = (x, y, width, height)
 
     def restore_element(slot_s, es_obj, *, suspended):
         slot = int(slot_s)
@@ -409,6 +446,16 @@ def export_project_state(
                 "name": sample.name,
                 "shape": list(sample.shape) if sample.shape is not None else None,
                 "channel_overrides": overrides,
+                **(
+                    {
+                        "region_annotations": [
+                            {"id": annotation.annotation_id, "name": annotation.name}
+                            for annotation in sample.region_annotations.values()
+                        ]
+                    }
+                    if sample.region_annotations
+                    else {}
+                ),
             }
         )
 
@@ -435,11 +482,31 @@ def export_project_state(
         "element_defaults": project_data.element_defaults.to_json(),
         "abundance_units": project_data.abundance_units,
         "segmentation_method": project_data.segmentation_method,
+        **(
+            {"cellpose3_checkpoint": project_data.cellpose3_checkpoint}
+            if project_data.cellpose3_checkpoint
+            else {}
+        ),
+        **(
+            {"region_measurements": asdict(project_data.region_measurement_settings)}
+            if project_data.region_measurement_settings != RegionMeasurementSettings()
+            else {}
+        ),
         "image_defaults": _image_options_to_json(
             project_data.image_defaults, include_resolution=True
         ),
         "external_data_root": project_data.external_data_root,
         "samples": samples,
+        **(
+            {"sample_groups": dict(project_data.sample_groups)}
+            if project_data.sample_groups
+            else {}
+        ),
+        **(
+            {"pca": asdict(project_data.pca_settings)}
+            if project_data.pca_settings != PcaSettings()
+            else {}
+        ),
         **(
             {"sample_order": list(project_data.samples)} if project_data.sample_order_custom else {}
         ),
@@ -504,7 +571,7 @@ def export_project_state(
         "clustering_settings": {
             key: value
             for key, value in asdict(project_data.clustering_settings).items()
-            if key != "abundance_by_method" or value
+            if key == "minimum_sizes" or any(value.values())
         },
         "matrix_plots": {
             key: settings.to_json()
@@ -535,8 +602,12 @@ def validate_project_state(state: dict[str, Any]) -> None:
 def save_project(project_data: ProjectData, filename: str | Path) -> None:
     """Write missing immutable snapshots, then atomically publish project metadata."""
     filename = Path(filename)
+    for sample in project_data.samples.values():
+        for annotation in sample.region_annotations.values():
+            save_annotation(annotation, filename.parent)
     save_segmentation_snapshots(project_data, filename.parent)
     save_project_state(export_project_state(project_data, filename.parent), filename)
+    remove_retired_clustering_sidecars(filename.parent)
     cleanup_segmentation_snapshots(project_data, filename.parent)
 
 
@@ -646,18 +717,35 @@ def load_project_state(
 
     report("Restoring project settings…")
     issues = []
-    project_data.clustering_method = state.get("clustering_method", DEFAULT_CLUSTERING_METHOD)
-    if not isinstance(project_data.clustering_method, str):
-        project_data.clustering_method = DEFAULT_CLUSTERING_METHOD
-        issues.append("Clustering method selection was reset: expected a string")
-    elif project_data.clustering_method == "hdbscan":
-        # Retired results retain their identity; only the next-run selection changes.
-        project_data.clustering_method = "cutoff-proximity"
+    method = state.get("clustering_method", DEFAULT_CLUSTERING_METHOD)
+    if isinstance(method, str) and method in CLUSTERING_METHOD_IDS:
+        project_data.clustering_method = method
+    else:
+        issues.append(
+            "The saved clustering method is unavailable. The default method was selected."
+        )
     method = state.get("segmentation_method")
     if method is None or isinstance(method, str):
         project_data.segmentation_method = method
     else:
         issues.append("Segmentation method selection was reset: expected a string")
+    checkpoint = state.get("cellpose3_checkpoint")
+    if isinstance(checkpoint, str) and checkpoint.strip():
+        project_data.cellpose3_checkpoint = checkpoint
+    elif checkpoint is not None:
+        issues.append("Cellpose 3 checkpoint selection was reset: expected a path")
+    try:
+        project_data.pca_settings = PcaSettings(**state.get("pca", {}))
+    except (TypeError, ValueError) as error:
+        project_data.pca_settings = PcaSettings()
+        issues.append(f"PCA settings were reset: {error}")
+    try:
+        project_data.region_measurement_settings = RegionMeasurementSettings(
+            **state.get("region_measurements", {})
+        )
+    except (TypeError, ValueError) as error:
+        project_data.region_measurement_settings = RegionMeasurementSettings()
+        issues.append(f"Region measurement settings were reset: {error}")
     abundance_units = state.get("abundance_units", project_data.abundance_units)
     if isinstance(abundance_units, str):
         project_data.abundance_units = abundance_units
@@ -819,6 +907,20 @@ def load_project_state(
     # Segmentation results are independent derived objects. A damaged or
     # missing sidecar must not prevent the rest of the project from loading.
     if project_dir is not None:
+        for sample_obj in state["samples"]:
+            sample = project_data.samples[sample_obj["id"]]
+            records = sample_obj.get("region_annotations", [])
+            if not isinstance(records, list):
+                issues.append(f"Invalid region annotations for {sample.name!r}")
+                continue
+            for record in records:
+                try:
+                    annotation = load_annotation(
+                        record["id"], record["name"], sample.shape, project_dir
+                    )
+                    sample.region_annotations[annotation.annotation_id] = annotation
+                except Exception as exc:
+                    issues.append(f"A region annotation for {sample.name!r} was skipped: {exc}")
         for obj in state.get("segmentation_previews", []):
             try:
                 sample = project_data.samples[obj["sample_id"]]
@@ -991,15 +1093,20 @@ def load_project_state(
             except Exception as exc:
                 issues.append(f"One working mask was skipped: {exc}")
 
+    retired_count = 0
     if project_dir is not None:
         for obj in state.get("clustering_results", []):
             report("Restoring element clusters…")
             try:
+                method_id = obj.get("method_id")
+                if method_id not in CLUSTERING_METHOD_IDS:
+                    retired_count += 1
+                    continue
                 sample = project_data.samples[obj["sample_id"]]
                 refs = tuple(ElementRef.from_json(ref) for ref in obj["element_refs"])
                 if not set(refs) <= {channel.ref for channel in sample.channels.values()}:
                     raise ValueError("input element maps no longer belong to the sample")
-                parameters = ClusteringParameters(**obj["parameters"])
+                parameters = ClusteringParameters(obj["parameters"].get("method_options", {}))
                 try:
                     layer_settings = _layer_settings_from_json(obj.get("layer_settings"))
                 except Exception as exc:
@@ -1011,13 +1118,10 @@ def load_project_state(
                     parameters,
                     load_xrf_sample(
                         Path(project_dir) / obj["sidecar"],
-                        expected_method_id=(DEFAULT_CLUSTERING_METHOD, "element-clusters")
-                        if obj.get("method_id", DEFAULT_CLUSTERING_METHOD)
-                        == DEFAULT_CLUSTERING_METHOD
-                        else obj["method_id"],
+                        expected_method_id=method_id,
                     ),
                     layer_settings,
-                    method_id=obj.get("method_id", DEFAULT_CLUSTERING_METHOD),
+                    method_id=method_id,
                     sidecar=obj["sidecar"],
                 )
                 keys = {channel.ref: channel.key for channel in sample.channels.values()}
@@ -1032,50 +1136,60 @@ def load_project_state(
             except Exception as exc:
                 issues.append(f"One element-clustering result was skipped: {exc}")
 
-    project_data.analysis_clustering_method = state.get(
-        "analysis_clustering_method", project_data.clustering_method
-    )
-    config = state.get("clustering_settings")
-    if config is not None:
+    if retired_count:
+        issues.append(
+            f"Clustering results from unavailable methods were skipped ({retired_count})."
+        )
+
+    analysis_method = state.get("analysis_clustering_method")
+    if analysis_method is not None and analysis_method not in CLUSTERING_METHOD_IDS:
+        issues.append("The saved analysis clustering method is unavailable.")
+        analysis_method = None
+    project_data.analysis_clustering_method = analysis_method
+    project_data.reconcile_analysis_method()
+    config = state.get("clustering_settings", {})
+    minimum_sizes = config.get("minimum_sizes", {}) if isinstance(config, dict) else None
+    if isinstance(minimum_sizes, dict):
         project_data.clustering_settings = ClusteringSettings(
-            intensity=ClusteringParameters(**config.get("intensity", {})),
-            abundance=config.get("abundance", ClusteringSettings().abundance),
-            abundance_by_method=config.get("abundance_by_method", {}),
-            cutoffs=config.get("cutoffs", {}),
-            thresholds=config.get("thresholds", {}),
-            method_cutoffs=config.get("method_cutoffs", {}),
-            minimum_sizes=config.get("minimum_sizes", {}),
+            minimum_sizes={
+                method: size
+                for method, size in minimum_sizes.items()
+                if method in CLUSTERING_METHOD_IDS and type(size) is int and size > 0
+            }
         )
     else:
-        # The selected method wins when the example projects contain differing settings.
-        settings = project_data.clustering_settings
-        entries = sorted(
-            state.get("clustering_results", []),
-            key=lambda obj: obj.get("method_id") != project_data.clustering_method,
-        )
-        configured = False
-        for obj in entries:
-            parameters = ClusteringParameters(**obj["parameters"])
-            if obj.get("method_id", DEFAULT_CLUSTERING_METHOD) == DEFAULT_CLUSTERING_METHOD:
-                settings.intensity = parameters
-            else:
-                options = dict(parameters.method_options)
-                overrides = options.pop("cutoff_scales", {})
-                thresholds = options.pop("thresholds", {})
-                options.pop("map_defaults", None)
-                if thresholds:
-                    method = obj.get("method_id", DEFAULT_CLUSTERING_METHOD)
-                    settings.thresholds.setdefault(method, {})[obj["sample_id"]] = thresholds
-                if not configured:
-                    settings.abundance.update(options)
-                    configured = True
-                target = settings.cutoffs.setdefault(obj["sample_id"], {})
-                for key, value in overrides.items():
-                    target.setdefault(key, value)
+        issues.append("Clustering minimum sizes were reset: expected an object.")
+    method_options = config.get("method_options", {}) if isinstance(config, dict) else {}
+    if isinstance(method_options, dict):
+        project_data.clustering_settings.method_options = {
+            method: {
+                key: value
+                for key, value in options.items()
+                if key in CLUSTERING_OPTION_DEFAULTS[method]
+                and (
+                    type(value) is int and 2 <= value <= 4096
+                    if key == "histogram_bins"
+                    else type(value) in (int, float)
+                    and 0 <= value <= (10 if key == "texture_sigma" else 100)
+                )
+            }
+            for method, options in method_options.items()
+            if method in CLUSTERING_METHOD_IDS and isinstance(options, dict) and options
+        }
 
+    groups = state.get("sample_groups", {})
+    if not isinstance(groups, dict) or any(
+        not isinstance(group, str) or not group.strip() for group in groups.values()
+    ):
+        issues.append("Sample groups were reset: expected nonempty group names")
+    else:
+        project_data.sample_groups.update(
+            (sample_id, group.strip())
+            for sample_id, group in groups.items()
+            if sample_id in project_data.samples
+        )
     if progress is not None:
         progress(total, total, "Updating project views…")
-
     return issues
 
 

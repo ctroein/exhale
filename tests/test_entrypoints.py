@@ -88,7 +88,6 @@ class EntrypointTests(unittest.TestCase):
             names = (
                 "main_window",
                 "image_settings_dialog",
-                "analysis_settings_dialog",
                 "settings_dialog",
             )
             for name in names:
